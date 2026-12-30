@@ -61,7 +61,7 @@ def content():
 
 
 PIXABAY_API_URL = "https://pixabay.com/api/videos/"
-USED_PIXABAY_IDS = set()
+USED_PIXABAY_IDS = set()\nUSED_PIXABAY_URLS = set()
 PIXABAY_CACHE_FILE = Path(".pixabay_cache.json")
 try:
     _cache_data = json.loads(PIXABAY_CACHE_FILE.read_text(encoding="utf-8"))
@@ -101,7 +101,7 @@ def search_pixabay_videos(query):
 
 def get_media(scene, i, title):
     query = str(scene.get("video_query") or scene.get("visual") or title)
-    core = terms(query) - {"video", "footage", "film", "scene", "real", "shot", "closeup", "close", "macro", "beautiful", "cinematic", "view"}
+    core = terms(query) - {"video", "footage", "film", "scene", "real", "shot", "closeup", "close", "macro", "beautiful", "cinematic", "view", "sunlight", "holding", "child", "children", "slow", "motion", "camera", "wide", "colorful", "studio", "light"}
     if len(core) < 2:
         raise RuntimeError(f"Cena {i}: consulta visual pouco específica: {query}")
     ordered = sorted(core, key=lambda x: (len(x) < 4, x), reverse=True)
@@ -156,9 +156,9 @@ def voice(text):
     # Frases em blocos separados: pausas naturais e pequenas variações de ritmo.
     sentences=[s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()]
     for sentence in sentences:
-        speed = 0.92 if sentence.endswith("?") else (0.95 if sentence.endswith("!") else 0.98)
+        speed = 1.12 if sentence.endswith("!") else (1.09 if sentence.endswith("?") else 1.06)
         parts=[]
-        for _, _, audio in pipeline(sentence, voice="pm_santa", speed=speed):
+        for _, _, audio in pipeline(sentence, voice="pm_alex", speed=speed):
             parts.append(np.asarray(audio, dtype=np.float32))
         if parts:
             chunks.append(np.concatenate(parts))
@@ -197,17 +197,32 @@ def music():
     return path
 
 def subtitles(title,text,seconds):
-    words=text.split(); groups=[words[i:i+4] for i in range(0,len(words),4)]
+    # Legendas limpas: blocos curtos, no máximo duas linhas, sem karaokê palavra por palavra.
+    sentences=[x.strip() for x in re.split(r"(?<=[.!?])\\s+", text) if x.strip()]
+    chunks=[]
+    for sentence in sentences:
+        words=sentence.split()
+        while words:
+            take=min(5,len(words))
+            if len(words)>take and take>2 and words[take-1].lower().strip(",;:") in {"de","da","do","e","a","o","em","com","que","para"}:
+                take-=1
+            chunks.append(words[:take]); words=words[take:]
+    weights=[max(1,sum(len(w.strip(".,!?;:")) for w in g)) for g in chunks]
+    total=sum(weights) or 1
     def ts(v):
-        cs=int((v-int(v))*100); n=int(v)
+        cs=int(round((v-int(v))*100)); n=int(v)
+        if cs>=100: n+=1; cs=0
         return f"0:{n//60:02d}:{n%60:02d}.{cs:02d}"
-    lines=["[Script Info]","ScriptType: v4.00+","PlayResX: 1080","PlayResY: 1920","WrapStyle: 2","ScaledBorderAndShadow: yes","","[V4+ Styles]","Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding","Style: Default,Arial,64,&H00FFFFFF,&H0000E8FF,&H00101828,&H99000000,-1,0,0,0,100,100,0,0,1,5,2,2,70,70,300,1","Style: Brand,Arial,34,&H00FFFFFF,&H0000E8FF,&H00101828,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,8,55,55,90,1","Style: Hook,Arial,72,&H00FFFFFF,&H0000E8FF,&H00101828,&H99000000,-1,0,0,0,100,100,0,0,1,6,3,8,70,70,210,1","","[Events]","Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text","Dialogue: 0,0:00:00.00,0:00:30.00,Brand,,0,0,0,,INFINITY LAB IA",f"Dialogue: 1,0:00:00.00,0:00:02.10,Hook,,0,0,0,,{title}"]
-    total=len(words); cur=0.0
-    for g in groups:
-        dur=seconds*len(g)/total; end=min(seconds,cur+dur)
-        txt=" ".join(r"{\k"+str(max(1,int(dur/len(g)*100)))+"}"+w for w in g)
-        lines.append(f"Dialogue: 2,{ts(cur)},{ts(end)},Default,,0,0,0,,{txt}"); cur=end
-    p=AS/"captions.ass"; p.write_text("\n".join(lines),encoding="utf-8"); return p
+    lines=["[Script Info]","ScriptType: v4.00+","PlayResX: 1080","PlayResY: 1920","WrapStyle: 2","ScaledBorderAndShadow: yes","","[V4+ Styles]","Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding","Style: Default,Arial,58,&H00FFFFFF,&H00FFFFFF,&H00101420,&HE6000000,-1,0,0,0,100,100,0,0,1,5,1,2,90,90,255,1","Style: Brand,Arial,32,&H00FFFFFF,&H00FFFFFF,&H00101420,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,8,55,55,90,1","Style: Hook,Arial,66,&H0000E8FF,&H0000E8FF,&H00101420,&HE6000000,-1,0,0,0,100,100,0,0,1,5,2,8,70,70,190,1","","[Events]","Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text","Dialogue: 0,0:00:00.00,0:00:30.00,Brand,,0,0,0,,INFINITY LAB IA",f"Dialogue: 1,0:00:00.00,0:00:02.10,Hook,,0,0,0,,{title}"]
+    cur=0.0
+    for group,weight in zip(chunks,weights):
+        dur=seconds*weight/total; end=min(seconds,cur+dur)
+        split=max(1,(len(group)+1)//2)
+        txt=" ".join(group[:split])
+        if len(group)>split: txt+="\\\\N"+" ".join(group[split:])
+        lines.append(f"Dialogue: 2,{ts(cur)},{ts(end)},Default,,0,0,0,,{{\\\\fad(100,100)}}{txt}")
+        cur=end
+    p=AS/"captions.ass"; p.write_text("\\n".join(lines),encoding="utf-8"); return p
 
 
 def main():
