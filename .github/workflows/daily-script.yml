@@ -62,10 +62,23 @@ jobs:
           Inclua exatamente 5 cenas em sequência. Não peça para o espectador fazer nada perigoso. Não invente fontes nem estatísticas."""
           json.dump({"contents":[{"parts":[{"text":prompt}]}],"generationConfig":{"temperature":0.75,"maxOutputTokens":1400,"responseMimeType":"application/json"}},open("request.json","w",encoding="utf-8"),ensure_ascii=False)
           PY
-          HTTP="$(curl --silent --show-error -o response.json -w "%{http_code}" \
-            "https://generativelanguage.googleapis.com/v1beta/${MODEL}:generateContent?key=${GEMINI_API_KEY}" \
-            -H "Content-Type: application/json" -d @request.json)"
-          echo "HTTP da geração: ${HTTP}"
+          HTTP=000
+          for attempt in 1 2 3 4 5; do
+            HTTP="$(curl --silent --show-error -o response.json -w "%{http_code}" \
+              "https://generativelanguage.googleapis.com/v1beta/${MODEL}:generateContent?key=${GEMINI_API_KEY}" \
+              -H "Content-Type: application/json" -d @request.json || true)"
+            echo "Tentativa ${attempt}: HTTP ${HTTP}"
+            if [ "${HTTP}" -ge 200 ] && [ "${HTTP}" -lt 300 ]; then break; fi
+            if [ "${HTTP}" != "429" ] && [ "${HTTP}" != "500" ] && [ "${HTTP}" != "502" ] && [ "${HTTP}" != "503" ] && [ "${HTTP}" != "504" ]; then
+              cat response.json
+              exit 1
+            fi
+            sleep $((attempt * 15))
+          done
+          if [ "${HTTP}" -lt 200 ] || [ "${HTTP}" -ge 300 ]; then
+            cat response.json
+            exit 1
+          fi
           python - <<'PY'
           import json
           d=json.load(open("response.json",encoding="utf-8"))
@@ -76,7 +89,6 @@ jobs:
           json.loads(text)
           open("content.json","w",encoding="utf-8").write(text)
           PY
-          test "${HTTP}" -ge 200 && test "${HTTP}" -lt 300
 
       - name: Renderizar vídeo vertical com narração
         run: python scripts/render_video.py
