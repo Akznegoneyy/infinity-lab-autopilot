@@ -114,7 +114,8 @@ def get_media(scene,i,title):
     safe = [re.sub(r"[^a-z0-9_-]", "", w) for w in words]
     safe = [w for w in safe if w]
     if len(safe) < 2: raise RuntimeError(f"Cena {i}: consulta de pesquisa inválida.")
-    # Busca ampla, mas a seleção final exige correspondência real em vários termos.
+    # Pesquisa em camadas: combinações mais específicas primeiro e consulta ampla depois.
+    # Mantém o bloqueio de relevância, mas evita exigir 60% de consultas com muitos adjetivos.
     any_terms = " OR ".join(safe)
     fields = f"(title:({any_terms}) OR description:({any_terms}) OR subject:({any_terms}))"
     license_filter = "(licenseurl:*creativecommons.org* OR licenseurl:*publicdomain*)"
@@ -123,6 +124,11 @@ def get_media(scene,i,title):
         f"mediatype:movies AND licenseurl:*publicdomain* AND {fields}",
         f"mediatype:movies AND licenseurl:*creativecommons.org* AND {fields}"
     ]
+    # Consulta adicional com os dois primeiros termos concretos da busca original.
+    core = safe[:2]
+    if len(core) == 2:
+        pair = " AND ".join(f"(title:({w}) OR subject:({w}) OR description:({w}))" for w in core)
+        queries.insert(0, f"mediatype:movies AND {license_filter} AND {pair}")
     candidates = {}
     for search_query in queries:
         try: items = search_archive_video(search_query)
@@ -139,18 +145,23 @@ def get_media(scene,i,title):
             subject_text = " ".join(map(str, subjects))
             title_terms = terms(title_text)
             subject_terms = terms(subject_text)
-            all_terms = terms(title_text + " " + desc + " " + subject_text)
+            desc_terms = terms(desc)
+            all_terms = title_terms | subject_terms | desc_terms
             matched = all_terms & query_terms
-            # Um único termo genérico nunca basta. Exige pelo menos 2 termos
-            # ou 60% da consulta, além de ao menos 1 termo no título/assunto.
-            minimum = max(2, int(len(query_terms) * 0.60 + 0.999))
+            # Exige pelo menos dois termos relacionados e um deles no título/assunto.
+            # Adjetivos extras na consulta não bloqueiam um vídeo cujo objeto principal coincide.
+            minimum = 2 if len(query_terms) >= 2 else 1
             if len(matched) < minimum: continue
             if not ((title_terms | subject_terms) & query_terms): continue
-            # Exclui gravações de tela e itens cuja própria identificação sinaliza créditos.
+            # Exclui gravações de tela, jogos, trailers e créditos.
             bad = terms(title_text)
-            if {"screen","recording"}.issubset(bad) or {"end","credits"}.issubset(bad) or {"closing","credits"}.issubset(bad):
+            if ({"screen","recording"}.issubset(bad) or
+                {"end","credits"}.issubset(bad) or
+                {"closing","credits"}.issubset(bad) or
+                {"gameplay"}.issubset(bad) or
+                {"trailer"}.issubset(bad)):
                 continue
-            score = 4 * len(title_terms & query_terms) + 3 * len(subject_terms & query_terms) + len(terms(desc) & query_terms)
+            score = 5 * len(title_terms & query_terms) + 3 * len(subject_terms & query_terms) + len(desc_terms & query_terms)
             previous = candidates.get(ident)
             if previous is None or score > previous[0]:
                 candidates[ident] = (score, item)
