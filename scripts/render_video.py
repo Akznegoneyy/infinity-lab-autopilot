@@ -154,7 +154,7 @@ def voice(text):
     pipeline=KPipeline(lang_code="p")
     chunks=[]
     # Frases em blocos separados: pausas naturais e pequenas variações de ritmo.
-    sentences=[s.strip() for s in re.split(r"(?<=[.!?])\\s+", text) if s.strip()]
+    sentences=[s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()]
     for sentence in sentences:
         speed = 0.92 if sentence.endswith("?") else (0.95 if sentence.endswith("!") else 0.98)
         parts=[]
@@ -220,8 +220,15 @@ def main():
     lst=AS/"concat.txt"; lst.write_text("".join(f"file '{p.resolve()}'\n" for p in clips),encoding="utf-8")
     visual=AS/"visual.mp4"; run(["ffmpeg","-y","-f","concat","-safe","0","-i",str(lst),"-c:v","libx264","-preset","veryfast","-crf","21","-pix_fmt","yuv420p",str(visual)])
     v=voice(d["narration"]); vd=duration(v)
+    # Ajusta levemente a velocidade para a fala chegar perto do fim, sem deixar um intervalo longo.
+    if vd < 29.5:
+        tempo=max(0.82, min(1.0, vd/29.5))
+        stretched=AS/"voice_adjusted.wav"
+        run(["ffmpeg","-y","-i",str(v),"-filter:a",f"atempo={tempo:.4f}",str(stretched)])
+        stretched.replace(v)
+        vd=duration(v)
     if vd < 26.0:
-        raise RuntimeError(f"Narração curta demais ({vd:.1f}s): ajuste o roteiro para preencher o vídeo, sem deixar trecho final mudo.")
+        raise RuntimeError(f"Narração curta demais após ajuste ({vd:.1f}s); vídeo não será entregue com final vazio.")
     m=music(); ass=subtitles(d["title"],d["narration"],min(vd,30.0))
     final=OUT/"infinity-lab-30s.mp4"
     run(["ffmpeg","-y","-i",str(visual),"-i",str(v),"-i",str(m),"-filter_complex",f"[0:v]subtitles={ass.as_posix()}:fontsdir=/usr/share/fonts/truetype/dejavu[v];[1:a]apad,atrim=0:30,volume=1[voice];[2:a]volume=.18[music];[voice][music]amix=inputs=2:duration=first,loudnorm=I=-16:TP=-1.5:LRA=11[a]","-map","[v]","-map","[a]","-t","30","-r","30","-c:v","libx264","-preset","veryfast","-crf","21","-c:a","aac","-b:a","192k","-movflags","+faststart",str(final)])
