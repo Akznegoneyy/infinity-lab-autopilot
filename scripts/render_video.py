@@ -109,14 +109,16 @@ def main():
     data = load_content()
     credits = []
     clips = []
+    words = data["narration"].split()
+    chunks = [" ".join(words[j*len(words)//5:(j+1)*len(words)//5]) for j in range(5)]
     for i, scene in enumerate(data["scenes"], 1):
         query = str(scene.get("image_query", scene.get("visual", data["title"])))
-        caption = str(scene.get("caption", scene.get("visual", data["title"])))
+        caption = chunks[i-1] or str(scene.get("caption", data["title"]))
         src, credit = find_image(query, i)
         credits.append(f"{i}. {credit}")
         frame = make_frame(src, caption, i)
         clip = ASSETS / f"clip_{i}.mp4"
-        run(["ffmpeg","-y","-loop","1","-i",str(frame),"-t","6",
+        run(["ffmpeg","-y","-i",str(frame),"-frames:v","180",
              "-vf","zoompan=z='min(zoom+0.0009,1.06)':d=180:s=1080x1920:fps=30,format=yuv420p",
              "-an","-c:v","libx264","-preset","ultrafast","-crf","24",str(clip)])
         clips.append(clip)
