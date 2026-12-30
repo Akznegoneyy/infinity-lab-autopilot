@@ -219,10 +219,10 @@ def subtitles(title,text,seconds):
         dur=seconds*weight/total; end=min(seconds,cur+dur)
         split=max(1,(len(group)+1)//2)
         txt=" ".join(group[:split])
-        if len(group)>split: txt+="\\\\N"+" ".join(group[split:])
-        lines.append(f"Dialogue: 2,{ts(cur)},{ts(end)},Default,,0,0,0,,{{\\\\fad(100,100)}}{txt}")
+        if len(group)>split: txt+="\\N"+" ".join(group[split:])
+        lines.append(f"Dialogue: 2,{ts(cur)},{ts(end)},Default,,0,0,0,,{{\\fad(100,100)}}{txt}")
         cur=end
-    p=AS/"captions.ass"; p.write_text("\\n".join(lines),encoding="utf-8"); return p
+    p=AS/"captions.ass"; p.write_text("\n".join(lines),encoding="utf-8"); return p
 
 
 def main():
