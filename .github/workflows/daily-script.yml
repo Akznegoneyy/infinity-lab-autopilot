@@ -1,6 +1,10 @@
 name: INFINITY LAB - produtor diário de vídeo
 
 on:
+  push:
+    paths:
+      - "scripts/render_video.py"
+      - ".github/workflows/daily-script.yml"
   schedule:
     - cron: "0 11 * * *"
   workflow_dispatch:
