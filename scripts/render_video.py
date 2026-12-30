@@ -54,8 +54,8 @@ def duration(p):
 def content():
     d=json.loads(Path("content.json").read_text(encoding="utf-8"))
     narration=re.sub(r"\\s+"," ",str(d.get("narration","")).strip())
-    if not 48<=len(narration.split())<=76 or len(d.get("scenes",[]))!=5:
-        raise ValueError("Roteiro precisa ter 48–76 palavras e exatamente 5 cenas.")
+    if not 48<=len(narration.split())<=76 or not 3<=len(d.get("scenes",[]))<=8:
+        raise ValueError("Roteiro precisa ter 48–76 palavras e entre 3 e 8 cenas relevantes.")
     return {"title":str(d.get("title","INFINITY LAB"))[:80],"narration":narration,"scenes":d["scenes"]}
 
 def search_archive_video(query):
@@ -208,16 +208,53 @@ def get_media(scene,i,title):
                 return result
         except Exception as e:
             print(f"Vídeo do Internet Archive ignorado: {e}")
-    raise RuntimeError(f"Cena {i}: nenhuma filmagem licenciada com correspondência temática suficiente. Consulta: {q}. Exportação cancelada para impedir cenas aleatórias ou repetidas.")
+    image = search_commons_image(q, scene.get("visual", ""), i)
+    if image:
+        path, credit, media_type = image
+        print(f"Cena {i}: fallback para imagem licenciada com movimento — {credit['title']}")
+        return path, credit, media_type
+    raise RuntimeError(f"Cena {i}: nenhuma mídia licenciada com correspondência temática suficiente. Consulta: {q}. Exportação cancelada para impedir cenas aleatórias ou repetidas.")
 
-def video_clip(src,i):
-    out=AS/f"clip_{i}.mp4"; dur=duration(src); start=max(0,min(dur-6,dur*.15))
-    run(["ffmpeg","-y","-ss",str(start),"-stream_loop","-1","-i",str(src),"-t","6","-vf","scale=1200:2134:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30,eq=contrast=1.08:saturation=1.16,unsharp=5:5:0.3,format=yuv420p","-an","-c:v","libx264","-preset","veryfast","-crf","21",str(out)])
+def search_commons_image(query, visual, i):
+    """Imagem Commons CC/PD com correspondência mínima de dois termos."""
+    qterms=terms(query)|terms(visual)
+    if len(qterms)<2:return None
+    words=sorted(qterms,key=lambda x:(len(x)<4,x),reverse=True)[:6]
+    params={"action":"query","format":"json","generator":"search","gsrsearch":"filetype:bitmap "+" ".join(words[:4]),"gsrnamespace":6,"gsrlimit":30,"prop":"imageinfo","iiprop":"url|extmetadata","iiurlwidth":1800}
+    try:
+        response=S.get("https://commons.wikimedia.org/w/api.php",params=params,timeout=45);response.raise_for_status()
+        pages=response.json().get("query",{}).get("pages",{})
+    except Exception as exc:
+        print(f"Busca Wikimedia Commons falhou: {exc}");return None
+    ranked=[]
+    for page in pages.values():
+        title=str(page.get("title",""));info=(page.get("imageinfo") or [{}])[0];meta=info.get("extmetadata",{})
+        lname=str(meta.get("LicenseShortName",{}).get("value",""));lurl=str(meta.get("LicenseUrl",{}).get("value",""))
+        if not ("CC" in lname.upper() or "PUBLIC DOMAIN" in lname.upper() or "CC0" in lname.upper()):continue
+        matched=terms(title)&qterms
+        if len(matched)<2:continue
+        url=info.get("thumburl") or info.get("url")
+        if url:ranked.append((len(matched),title,info,lname,lurl,url,meta))
+    ranked.sort(key=lambda x:x[0],reverse=True)
+    for _,title,info,lname,lurl,url,meta in ranked[:8]:
+        try:
+            suffix=Path(urlparse(url).path).suffix.lower()
+            if suffix not in {".jpg",".jpeg",".png",".webp"}:suffix=".jpg"
+            path=download(url,AS/f"source_{i}{suffix}",max_bytes=25000000)
+            author=str(meta.get("Artist",{}).get("value","Autor Wikimedia Commons"))
+            page_url=str(info.get("descriptionurl","https://commons.wikimedia.org/wiki/"+quote(title.replace(" ","_"))))
+            return path,{"title":title,"author":author,"license":lname+" "+lurl,"url":page_url,"type":"image"},"image"
+        except Exception as exc:print(f"Imagem Commons ignorada: {exc}")
+    return None
+
+def video_clip(src,i,seconds):
+    out=AS/f"clip_{i}.mp4"; dur=duration(src); start=max(0,min(dur-seconds,dur*.15))
+    run(["ffmpeg","-y","-ss",str(start),"-stream_loop","-1","-i",str(src),"-t",str(seconds),"-vf","scale=1200:2134:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30,eq=contrast=1.08:saturation=1.16,unsharp=5:5:0.3,format=yuv420p","-an","-c:v","libx264","-preset","veryfast","-crf","21",str(out)])
     return out
 
-def image_clip(src,i):
-    out=AS/f"clip_{i}.mp4"
-    run(["ffmpeg","-y","-loop","1","-i",str(src),"-t","6","-vf","scale=1200:2134:force_original_aspect_ratio=increase,crop=1080:1920,zoompan=z='min(zoom+0.0012,1.10)':d=180:s=1080x1920:fps=30,eq=contrast=1.08:saturation=1.18,format=yuv420p","-an","-r","30","-c:v","libx264","-preset","veryfast","-crf","22",str(out)])
+def image_clip(src,i,seconds):
+    out=AS/f"clip_{i}.mp4"; frames=int(round(seconds*FPS))
+    run(["ffmpeg","-y","-loop","1","-i",str(src),"-t",str(seconds),"-vf",f"scale=1200:2134:force_original_aspect_ratio=increase,crop=1080:1920,zoompan=z='min(zoom+0.0012,1.10)':d={frames}:s=1080x1920:fps=30,eq=contrast=1.08:saturation=1.18,format=yuv420p","-an","-r","30","-c:v","libx264","-preset","veryfast","-crf","22",str(out)])
     return out
 
 def voice(text):
@@ -268,18 +305,21 @@ def subtitles(title,text,seconds):
     p=AS/"captions.ass"; p.write_text("\n".join(lines),encoding="utf-8"); return p
 
 def main():
-    d=content(); clips=[]; credits=[]; nvideo=0
+    d=content(); clips=[]; credits=[]; nvideo=0; nimage=0
+    scene_seconds=30.0/len(d["scenes"])
     for i,scene in enumerate(d["scenes"],1):
-        src,c=get_media(scene,i,d["title"]); credits.append(f"{i}. {c['title']} | {c['author']} | {c['license']} | {c['url']}")
-        nvideo+=1; clips.append(video_clip(src,i))
-    if nvideo != 5: raise RuntimeError("Todas as cinco cenas precisam ser filmagens reais.")
-    print("Fontes visuais obtidas: 5/5 filmagens reais relacionadas ao roteiro.")
+        result=get_media(scene,i,d["title"]); src,c=result[0],result[1]
+        media_type=result[2] if len(result)>2 else "video"
+        credits.append(f"{i}. [{media_type}] {c['title']} | {c['author']} | {c['license']} | {c['url']}")
+        if media_type=="image": nimage+=1; clips.append(image_clip(src,i,scene_seconds))
+        else: nvideo+=1; clips.append(video_clip(src,i,scene_seconds))
+    print(f"Fontes visuais obtidas: {nvideo} filmagens + {nimage} imagens licenciadas, em {len(clips)} cenas.")
     lst=AS/"concat.txt"; lst.write_text("".join(f"file '{p.resolve()}'\n" for p in clips),encoding="utf-8")
     visual=AS/"visual.mp4"; run(["ffmpeg","-y","-f","concat","-safe","0","-i",str(lst),"-c:v","libx264","-preset","veryfast","-crf","21","-pix_fmt","yuv420p",str(visual)])
     v=voice(d["narration"]); vd=duration(v); m=music(); ass=subtitles(d["title"],d["narration"],vd)
     final=OUT/"infinity-lab-30s.mp4"
     run(["ffmpeg","-y","-i",str(visual),"-i",str(v),"-i",str(m),"-filter_complex",f"[0:v]subtitles={ass.as_posix()}:fontsdir=/usr/share/fonts/truetype/dejavu[v];[1:a]apad,atrim=0:30,volume=1[voice];[2:a]volume=.18[music];[voice][music]amix=inputs=2:duration=first,loudnorm=I=-16:TP=-1.5:LRA=11[a]","-map","[v]","-map","[a]","-t","30","-r","30","-c:v","libx264","-preset","veryfast","-crf","21","-c:a","aac","-b:a","192k","-movflags","+faststart",str(final)])
     if abs(duration(final)-30)>.25: raise RuntimeError("Duração final inválida.")
-    (OUT/"roteiro-e-creditos.txt").write_text(d["title"]+"\n\nNARRAÇÃO\n"+d["narration"]+f"\n\nFILMAGENS REAIS: {nvideo}/5\n\nCRÉDITOS\n"+"\n".join(credits)+"\n\nTrilha original procedural; narração Kokoro-82M, voz masculina pt-BR sintética.\n",encoding="utf-8")
-    print(f"VALIDADO: 30s, 1080x1920, {nvideo}/5 filmagens reais, voz neural pt-BR, legendas dinâmicas.")
+    (OUT/"roteiro-e-creditos.txt").write_text(d["title"]+"\n\nNARRAÇÃO\n"+d["narration"]+f"\n\nFILMAGENS REAIS: {nvideo} | IMAGENS ANIMADAS: {nimage} | CENAS: {len(clips)}\n\nCRÉDITOS\n"+"\n".join(credits)+"\n\nTrilha original procedural; narração Kokoro-82M, voz masculina pt-BR sintética.\n",encoding="utf-8")
+    print(f"VALIDADO: 30s, 1080x1920, {len(clips)} cenas ({nvideo} filmagens + {nimage} imagens licenciadas), voz neural pt-BR, legendas dinâmicas.")
 if __name__=="__main__": main()
