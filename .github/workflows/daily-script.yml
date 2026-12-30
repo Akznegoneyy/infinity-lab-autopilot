@@ -67,23 +67,30 @@ jobs:
           }
           JSON
 
-          curl --fail-with-body --silent --show-error \
+          HTTP_CODE="$(curl --silent --show-error -o response.json -w "%{http_code}" \
             "https://generativelanguage.googleapis.com/v1beta/${MODEL}:generateContent?key=${GEMINI_API_KEY}" \
             -H "Content-Type: application/json" \
-            -d @request.json > response.json
+            -d @request.json)"
+          echo "HTTP da geração: ${HTTP_CODE}"
 
           python - <<'PY'
           import json
           with open("response.json", encoding="utf-8") as f:
               data = json.load(f)
+          if "error" in data:
+              err = data["error"]
+              raise SystemExit(f"Erro da API ({err.get('code')}): {err.get('message')}")
           parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
           result = "\n".join(p.get("text", "") for p in parts).strip()
           if not result:
-              error = data.get("error", {}).get("message", "Gemini não retornou texto.")
-              raise SystemExit(error)
+              raise SystemExit("Gemini respondeu sem texto.")
           with open("roteiro-diario.md", "w", encoding="utf-8") as f:
               f.write("# INFINITY LAB — roteiro diário\n\n" + result + "\n")
           PY
+          if [ "${HTTP_CODE}" -lt 200 ] || [ "${HTTP_CODE}" -ge 300 ]; then
+            echo "::error::A API Gemini retornou HTTP ${HTTP_CODE}."
+            exit 1
+          fi
       - name: Salvar roteiro como artefato
         uses: actions/upload-artifact@v4
         with:
