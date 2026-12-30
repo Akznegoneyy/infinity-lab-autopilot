@@ -9,7 +9,7 @@ from PIL import Image
 OUT=Path("output"); AS=OUT/"assets"
 OUT.mkdir(exist_ok=True); AS.mkdir(exist_ok=True)
 S=requests.Session(); S.headers.update({"User-Agent":"InfinityLabAutopilot/2.0 (video workflow)"})
-W,H,FPS,SCENE=1080,1920,30,6
+W,H,FPS,SCENE=1080,1920,30,6  # 30 segundos, 5 cenas verticais
 
 def run(cmd): subprocess.run(cmd,check=True)
 def duration(p):
