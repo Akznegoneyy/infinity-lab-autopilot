@@ -62,7 +62,7 @@ def search_archive_video(query):
     params = {
         "q": query,
         "fl[]": ["identifier","title","description","licenseurl","creator","subject","collection"],
-        "rows": 60, "page": 1, "output": "json"
+        "rows": 100, "page": 1, "output": "json"
     }
     r = S.get("https://archive.org/advancedsearch.php", params=params, timeout=45)
     r.raise_for_status()
@@ -114,7 +114,9 @@ def get_media(scene,i,title):
     # Sinônimos visuais controlados para conceitos que costumam aparecer com nomes
     # diferentes nos metadados do arquivo (ex.: areia/sílica -> fabricação de vidro).
     aliases = {
-        "silica": {"glass", "quartz"}, "sand": {"glass", "desert"},
+        "silica": {"glass", "quartz"}, "sand": {"glass", "desert", "dunes", "beach"},
+        "dune": {"dunes", "desert", "sand", "sahara"}, "dunes": {"dune", "desert", "sand", "sahara"},
+        "beach": {"coast", "shoreline", "seaside", "ocean"}, "desert": {"sahara", "arid", "dunes"},
         "melting": {"molten", "furnace", "smelting"}, "heat": {"furnace", "fire"},
         "volcano": {"lava", "eruption"}, "volcanic": {"lava", "eruption"},
         "crystal": {"mineral", "quartz"}, "ice": {"frozen", "glacier"},
@@ -134,16 +136,23 @@ def get_media(scene,i,title):
     any_terms = " OR ".join(safe)
     fields = f"(title:({any_terms}) OR description:({any_terms}) OR subject:({any_terms}))"
     license_filter = "(licenseurl:*creativecommons.org/licenses/* OR licenseurl:*creativecommons.org/publicdomain/*)"
+    # Busca em etapas: consultas amplas e depois cada conceito individual.
+    # Isso evita perder acervos relevantes por uma combinação AND excessivamente restritiva.
     queries = [
         f"mediatype:movies AND {license_filter} AND {fields}",
         f"mediatype:movies AND licenseurl:*publicdomain* AND {fields}",
         f"mediatype:movies AND licenseurl:*creativecommons.org* AND {fields}"
     ]
-    # Consulta adicional com os dois conceitos centrais, sem adjetivos acessórios.
+    for word in safe:
+        queries.append(
+            f"mediatype:movies AND {license_filter} AND "
+            f"(title:({word}) OR subject:({word}) OR description:({word}))"
+        )
+    # Consultas por pares priorizam os conceitos mais concretos, sem travar a busca.
     core = sorted(base_terms, key=lambda x: (len(x) < 4, x), reverse=True)[:2]
     if len(core) == 2:
         pair = " AND ".join(f"(title:({w}) OR subject:({w}) OR description:({w}))" for w in core)
-        queries.insert(0, f"mediatype:movies AND {license_filter} AND {pair}")
+        queries.append(f"mediatype:movies AND {license_filter} AND {pair}")
     candidates = {}
     for search_query in queries:
         try: items = search_archive_video(search_query)
