@@ -1,9 +1,8 @@
-import asyncio, json, re, subprocess, wave, unicodedata
+import json, re, subprocess, wave, unicodedata
 from pathlib import Path
 from urllib.parse import quote, urlparse
 import numpy as np
 import requests
-import edge_tts
 
 OUT=Path("output"); AS=OUT/"assets"
 OUT.mkdir(exist_ok=True); AS.mkdir(exist_ok=True)
@@ -102,10 +101,19 @@ def image_clip(src,i):
     run(["ffmpeg","-y","-loop","1","-i",str(src),"-t","6","-vf","scale=1200:2134:force_original_aspect_ratio=increase,crop=1080:1920,zoompan=z='min(zoom+0.0012,1.10)':d=180:s=1080x1920:fps=30,eq=contrast=1.08:saturation=1.18,format=yuv420p","-an","-r","30","-c:v","libx264","-preset","veryfast","-crf","22",str(out)])
     return out
 
-async def voice(text):
-    p=AS/"voice.mp3"
-    await edge_tts.Communicate(text,voice="pt-BR-AntonioNeural",rate="+5%",pitch="-2Hz").save(str(p))
-    if not p.exists() or p.stat().st_size<15000: raise RuntimeError("A voz neural não foi gerada.")
+def voice(text):
+    # Kokoro-82M: TTS aberto, voz masculina pt-BR, executado localmente em CPU.
+    import soundfile as sf
+    from kokoro import KPipeline
+    p=AS/"voice.wav"
+    pipeline=KPipeline(lang_code="p")
+    chunks=[]
+    for _, _, audio in pipeline(text, voice="pm_santa", speed=1.0):
+        chunks.append(np.asarray(audio, dtype=np.float32))
+    if not chunks: raise RuntimeError("Kokoro não gerou áudio.")
+    audio=np.concatenate(chunks)
+    sf.write(str(p), audio, 24000, subtype="PCM_16")
+    if not p.exists() or p.stat().st_size<30000: raise RuntimeError("A narração Kokoro não foi gerada corretamente.")
     return p
 
 def music():
@@ -149,10 +157,10 @@ def main():
     print("Fontes visuais obtidas: 5/5 filmagens reais relacionadas ao roteiro.")
     lst=AS/"concat.txt"; lst.write_text("".join(f"file '{p.resolve()}'\n" for p in clips),encoding="utf-8")
     visual=AS/"visual.mp4"; run(["ffmpeg","-y","-f","concat","-safe","0","-i",str(lst),"-c:v","libx264","-preset","veryfast","-crf","21","-pix_fmt","yuv420p",str(visual)])
-    v=asyncio.run(voice(d["narration"])); vd=duration(v); m=music(); ass=subtitles(d["title"],d["narration"],vd)
+    v=voice(d["narration"]); vd=duration(v); m=music(); ass=subtitles(d["title"],d["narration"],vd)
     final=OUT/"infinity-lab-30s.mp4"
     run(["ffmpeg","-y","-i",str(visual),"-i",str(v),"-i",str(m),"-filter_complex",f"[0:v]subtitles={ass.as_posix()}:fontsdir=/usr/share/fonts/truetype/dejavu[v];[1:a]apad,atrim=0:30,volume=1[voice];[2:a]volume=.18[music];[voice][music]amix=inputs=2:duration=first,loudnorm=I=-16:TP=-1.5:LRA=11[a]","-map","[v]","-map","[a]","-t","30","-r","30","-c:v","libx264","-preset","veryfast","-crf","21","-c:a","aac","-b:a","192k","-movflags","+faststart",str(final)])
     if abs(duration(final)-30)>.25: raise RuntimeError("Duração final inválida.")
-    (OUT/"roteiro-e-creditos.txt").write_text(d["title"]+"\n\nNARRAÇÃO\n"+d["narration"]+f"\n\nFILMAGENS REAIS: {nvideo}/5\n\nCRÉDITOS\n"+"\n".join(credits)+"\n\nTrilha original procedural; voz neural pt-BR.\n",encoding="utf-8")
+    (OUT/"roteiro-e-creditos.txt").write_text(d["title"]+"\n\nNARRAÇÃO\n"+d["narration"]+f"\n\nFILMAGENS REAIS: {nvideo}/5\n\nCRÉDITOS\n"+"\n".join(credits)+"\n\nTrilha original procedural; narração Kokoro-82M, voz masculina pt-BR sintética.\n",encoding="utf-8")
     print(f"VALIDADO: 30s, 1080x1920, {nvideo}/5 filmagens reais, voz neural pt-BR, legendas dinâmicas.")
 if __name__=="__main__": main()
