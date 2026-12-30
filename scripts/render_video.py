@@ -38,7 +38,7 @@ def search_commons(q,kind):
         except Exception as e:
             last=e
             if attempt<4:
-                wait=2**(attempt+1)
+                wait=[15,30,45,60][attempt]
                 print(f"Wikimedia indisponível; nova tentativa em {wait}s ({attempt+1}/5): {e}")
                 import time
                 time.sleep(wait)
