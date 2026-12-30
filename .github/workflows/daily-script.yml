@@ -1,4 +1,4 @@
-name: INFINITY LAB - roteiro diário
+name: INFINITY LAB - produtor diário de vídeo
 
 on:
   schedule:
@@ -8,92 +8,82 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: infinity-lab-daily-video
+  cancel-in-progress: false
+
 jobs:
-  generate-script:
+  produce:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - name: Gerar roteiro com Gemini
+      - name: Baixar projeto
+        uses: actions/checkout@v4
+
+      - name: Preparar ferramentas gratuitas
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg espeak-ng fonts-dejavu-core
+          python -m pip install --upgrade pip
+          pip install requests pillow
+
+      - name: Gerar roteiro estruturado com Gemini
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           set -euo pipefail
-          if [ -z "${GEMINI_API_KEY:-}" ]; then
-            echo "::error::GEMINI_API_KEY não está configurada nos Secrets."
-            exit 1
-          fi
-
-          # Descobre os modelos realmente disponíveis para esta chave/projeto.
+          test -n "${GEMINI_API_KEY:-}" || { echo "::error::GEMINI_API_KEY não configurada."; exit 1; }
           curl --fail-with-body --silent --show-error \
-            "https://generativelanguage.googleapis.com/v1beta/models?key=${GEMINI_API_KEY}" \
-            > models.json
-
+            "https://generativelanguage.googleapis.com/v1beta/models?key=${GEMINI_API_KEY}" > models.json
           MODEL="$(python - <<'PY'
           import json
-          with open("models.json", encoding="utf-8") as f:
-              data = json.load(f)
-          models = [
-              m.get("name", "")
-              for m in data.get("models", [])
-              if "generateContent" in m.get("supportedGenerationMethods", [])
-              and "gemini" in m.get("name", "").lower()
-              and "flash" in m.get("name", "").lower()
-          ]
-          preferred = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
+          data=json.load(open("models.json",encoding="utf-8"))
+          models=[m.get("name","") for m in data.get("models",[]) if "generateContent" in m.get("supportedGenerationMethods",[]) and "flash" in m.get("name","").lower()]
+          preferred=["gemini-3.5-flash-lite","gemini-3.5-flash","gemini-2.5-flash","gemini-2.0-flash"]
           for p in preferred:
-              match = next((m for m in models if m.rsplit("/", 1)[-1] == p), None)
-              if match:
-                  print(match)
-                  break
+              found=next((m for m in models if m.rsplit("/",1)[-1]==p),None)
+              if found:
+                  print(found); break
           else:
-              if models:
-                  print(models[0])
-              else:
-                  raise SystemExit("A API não listou nenhum modelo Gemini Flash com suporte a generateContent para esta chave.")
+              if not models: raise SystemExit("Nenhum modelo Flash disponível.")
+              print(models[0])
           PY
           )"
           echo "Modelo selecionado: ${MODEL}"
-
-          cat > request.json <<'JSON'
-          {
-            "contents": [{
-              "parts": [{
-                "text": "Crie um roteiro ORIGINAL para um vídeo vertical de 30 segundos do canal INFINITY LAB IA, em português brasileiro. Escolha um tema curioso e verificável de ciência, animais, tecnologia ou fatos surpreendentes. Estruture: título, gancho de 0-3s, narração com duração aproximada de 30s, 5 cenas visuais com descrição para geração de vídeo, textos curtos na tela e pergunta final. Não invente fatos; quando não tiver certeza, não use a afirmação. Não use conteúdo infantilizado, promessas falsas ou material protegido. Responda em Markdown, pronto para produção."
-              }]
-            }],
-            "generationConfig": {
-              "temperature": 0.8,
-              "maxOutputTokens": 1800
-            }
-          }
-          JSON
-
-          HTTP_CODE="$(curl --silent --show-error -o response.json -w "%{http_code}" \
-            "https://generativelanguage.googleapis.com/v1beta/${MODEL}:generateContent?key=${GEMINI_API_KEY}" \
-            -H "Content-Type: application/json" \
-            -d @request.json)"
-          echo "HTTP da geração: ${HTTP_CODE}"
-
           python - <<'PY'
           import json
-          with open("response.json", encoding="utf-8") as f:
-              data = json.load(f)
-          if "error" in data:
-              err = data["error"]
-              raise SystemExit(f"Erro da API ({err.get('code')}): {err.get('message')}")
-          parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-          result = "\n".join(p.get("text", "") for p in parts).strip()
-          if not result:
-              raise SystemExit("Gemini respondeu sem texto.")
-          with open("roteiro-diario.md", "w", encoding="utf-8") as f:
-              f.write("# INFINITY LAB — roteiro diário\n\n" + result + "\n")
+          prompt = """Crie um roteiro ORIGINAL para um vídeo vertical de 30 segundos do canal INFINITY LAB IA, em português brasileiro. Escolha um tema curioso, verificável e visualmente interessante de ciência, animais ou tecnologia. Evite afirmações incertas. Entregue SOMENTE JSON válido, sem markdown, com este formato exato:
+          {"title":"título curto","narration":"narração de 55 a 70 palavras em português brasileiro, natural e envolvente","scenes":[{"visual":"descrição visual concreta","image_query":"termos simples para encontrar foto real no Wikimedia Commons","caption":"frase curta de até 7 palavras"}]}
+          Inclua exatamente 5 cenas em sequência. Não peça para o espectador fazer nada perigoso. Não invente fontes nem estatísticas."""
+          json.dump({"contents":[{"parts":[{"text":prompt}]}],"generationConfig":{"temperature":0.75,"maxOutputTokens":1400,"responseMimeType":"application/json"}},open("request.json","w",encoding="utf-8"),ensure_ascii=False)
           PY
-          if [ "${HTTP_CODE}" -lt 200 ] || [ "${HTTP_CODE}" -ge 300 ]; then
-            echo "::error::A API Gemini retornou HTTP ${HTTP_CODE}."
-            exit 1
-          fi
-      - name: Salvar roteiro como artefato
+          HTTP="$(curl --silent --show-error -o response.json -w "%{http_code}" \
+            "https://generativelanguage.googleapis.com/v1beta/${MODEL}:generateContent?key=${GEMINI_API_KEY}" \
+            -H "Content-Type: application/json" -d @request.json)"
+          echo "HTTP da geração: ${HTTP}"
+          python - <<'PY'
+          import json
+          d=json.load(open("response.json",encoding="utf-8"))
+          if "error" in d: raise SystemExit(f"Gemini: {d['error'].get('message','erro')}")
+          parts=d.get("candidates",[{}])[0].get("content",{}).get("parts",[])
+          text="".join(p.get("text","") for p in parts).strip()
+          if not text: raise SystemExit("Gemini retornou conteúdo vazio.")
+          json.loads(text)
+          open("content.json","w",encoding="utf-8").write(text)
+          PY
+          test "${HTTP}" -ge 200 && test "${HTTP}" -lt 300
+
+      - name: Renderizar vídeo vertical com narração
+        run: python scripts/render_video.py
+
+      - name: Validar arquivo MP4
+        run: |
+          ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 output/infinity-lab-30s.mp4
+          test -s output/infinity-lab-30s.mp4
+
+      - name: Salvar vídeo e roteiro
         uses: actions/upload-artifact@v4
         with:
-          name: roteiro-infinity-lab
-          path: roteiro-diario.md
+          name: infinity-lab-video-diario
+          path: output/
           retention-days: 7
