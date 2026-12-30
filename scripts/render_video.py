@@ -107,25 +107,39 @@ USED_IDENTIFIERS = set()
 
 def get_media(scene,i,title):
     q = str(scene.get("video_query") or scene.get("visual") or title)
-    query_terms = terms(q)
-    if len(query_terms) < 2:
+    # Usa também a descrição visual da cena para não depender de uma única formulação.
+    base_terms = terms(q) | terms(scene.get("visual", ""))
+    if len(base_terms) < 2:
         raise RuntimeError(f"Cena {i}: consulta visual pouco específica: {q}")
-    words = sorted(query_terms, key=lambda x: (len(x) < 4, x), reverse=True)[:6]
+    # Sinônimos visuais controlados para conceitos que costumam aparecer com nomes
+    # diferentes nos metadados do arquivo (ex.: areia/sílica -> fabricação de vidro).
+    aliases = {
+        "silica": {"glass", "quartz"}, "sand": {"glass", "desert"},
+        "melting": {"molten", "furnace", "smelting"}, "heat": {"furnace", "fire"},
+        "volcano": {"lava", "eruption"}, "volcanic": {"lava", "eruption"},
+        "crystal": {"mineral", "quartz"}, "ice": {"frozen", "glacier"},
+        "robot": {"robotics", "industrial"}, "solar": {"sunlight", "photovoltaic"},
+        "ocean": {"sea", "underwater"}, "whale": {"cetacean", "marine"},
+        "octopus": {"cephalopod", "underwater"}, "microscope": {"micro", "laboratory"}
+    }
+    expanded_terms = set(base_terms)
+    for word in list(base_terms):
+        expanded_terms.update(aliases.get(word, set()))
+    words = sorted(expanded_terms, key=lambda x: (len(x) < 4, x), reverse=True)[:8]
     safe = [re.sub(r"[^a-z0-9_-]", "", w) for w in words]
     safe = [w for w in safe if w]
     if len(safe) < 2: raise RuntimeError(f"Cena {i}: consulta de pesquisa inválida.")
-    # Pesquisa em camadas: combinações mais específicas primeiro e consulta ampla depois.
-    # Mantém o bloqueio de relevância, mas evita exigir 60% de consultas com muitos adjetivos.
+    # Busca em camadas: consulta original, combinação temática e sinônimos controlados.
     any_terms = " OR ".join(safe)
     fields = f"(title:({any_terms}) OR description:({any_terms}) OR subject:({any_terms}))"
-    license_filter = "(licenseurl:*creativecommons.org* OR licenseurl:*publicdomain*)"
+    license_filter = "(licenseurl:*creativecommons.org/licenses/* OR licenseurl:*creativecommons.org/publicdomain/*)"
     queries = [
         f"mediatype:movies AND {license_filter} AND {fields}",
         f"mediatype:movies AND licenseurl:*publicdomain* AND {fields}",
         f"mediatype:movies AND licenseurl:*creativecommons.org* AND {fields}"
     ]
-    # Consulta adicional com os dois primeiros termos concretos da busca original.
-    core = safe[:2]
+    # Consulta adicional com os dois conceitos centrais, sem adjetivos acessórios.
+    core = sorted(base_terms, key=lambda x: (len(x) < 4, x), reverse=True)[:2]
     if len(core) == 2:
         pair = " AND ".join(f"(title:({w}) OR subject:({w}) OR description:({w}))" for w in core)
         queries.insert(0, f"mediatype:movies AND {license_filter} AND {pair}")
