@@ -15,6 +15,9 @@ def terms(text):
     text = unicodedata.normalize("NFKD", str(text).lower())
     text = "".join(ch for ch in text if not unicodedata.combining(ch))
     tokens = re.findall(r"[a-z0-9]{3,}", text)
+    # Corrige grafias comuns geradas em consultas em inglês sem ampliar o tema.
+    aliases = {"chamaeleon": "chameleon", "chamelon": "chameleon", "cheetah": "cheetah"}
+    tokens = [aliases.get(token, token) for token in tokens]
     stop = {"the","and","for","with","from","into","over","under","real","video","footage","film","scene"}
     return {token for token in tokens if token not in stop}
 
@@ -107,7 +110,13 @@ def get_media(scene, i, title):
     if len(core) < 2:
         raise RuntimeError(f"Cena {i}: consulta visual pouco específica: {query}")
     ordered = sorted(core, key=lambda x: (len(x) < 4, x), reverse=True)
-    queries = list(dict.fromkeys([query[:100], " ".join(ordered[:2]), " ".join(ordered[:3])]))
+    # Busca progressiva: consulta original, combinações e termos distintivos.
+    # Um único termo específico (ex.: chameleon) pode ser suficiente quando
+    # o acervo não indexa detalhes como "eye" nas tags.
+    queries = list(dict.fromkeys(
+        [query[:100], " ".join(ordered[:3]), " ".join(ordered[:2])] +
+        [term for term in ordered if len(term) >= 6]
+    ))
     candidates = {}
     for search_query in queries:
         for hit in search_pixabay_videos(search_query):
@@ -115,7 +124,8 @@ def get_media(scene, i, title):
             if not vid or vid in USED_PIXABAY_IDS: continue
             tags = terms(hit.get("tags", ""))
             matches = tags & core
-            if len(matches) < 2: continue
+            distinctive = {term for term in core if len(term) >= 6}
+            if not matches or not (matches & distinctive): continue
             score = 10 * len(matches) + min(int(hit.get("views", 0) or 0), 1000000) / 1000000
             if vid not in candidates or score > candidates[vid][0]:
                 candidates[vid] = (score, hit)
