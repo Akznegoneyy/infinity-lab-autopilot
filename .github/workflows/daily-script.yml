@@ -21,6 +21,38 @@ jobs:
             echo "::error::GEMINI_API_KEY não está configurada nos Secrets."
             exit 1
           fi
+
+          # Descobre os modelos realmente disponíveis para esta chave/projeto.
+          curl --fail-with-body --silent --show-error \
+            "https://generativelanguage.googleapis.com/v1beta/models?key=${GEMINI_API_KEY}" \
+            > models.json
+
+          MODEL="$(python - <<'PY'
+          import json
+          with open("models.json", encoding="utf-8") as f:
+              data = json.load(f)
+          models = [
+              m.get("name", "")
+              for m in data.get("models", [])
+              if "generateContent" in m.get("supportedGenerationMethods", [])
+              and "gemini" in m.get("name", "").lower()
+              and "flash" in m.get("name", "").lower()
+          ]
+          preferred = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
+          for p in preferred:
+              match = next((m for m in models if m.rsplit("/", 1)[-1] == p), None)
+              if match:
+                  print(match)
+                  break
+          else:
+              if models:
+                  print(models[0])
+              else:
+                  raise SystemExit("A API não listou nenhum modelo Gemini Flash com suporte a generateContent para esta chave.")
+          PY
+          )"
+          echo "Modelo selecionado: ${MODEL}"
+
           cat > request.json <<'JSON'
           {
             "contents": [{
@@ -34,20 +66,23 @@ jobs:
             }
           }
           JSON
+
           curl --fail-with-body --silent --show-error \
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY}" \
+            "https://generativelanguage.googleapis.com/v1beta/${MODEL}:generateContent?key=${GEMINI_API_KEY}" \
             -H "Content-Type: application/json" \
             -d @request.json > response.json
+
           python - <<'PY'
           import json
           with open("response.json", encoding="utf-8") as f:
               data = json.load(f)
           parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-          text = "\n".join(p.get("text", "") for p in parts).strip()
-          if not text:
-              raise SystemExit("Gemini não retornou roteiro. Verifique a chave, a cota e o acesso ao modelo.")
+          result = "\n".join(p.get("text", "") for p in parts).strip()
+          if not result:
+              error = data.get("error", {}).get("message", "Gemini não retornou texto.")
+              raise SystemExit(error)
           with open("roteiro-diario.md", "w", encoding="utf-8") as f:
-              f.write("# INFINITY LAB — roteiro diário\n\n" + text + "\n")
+              f.write("# INFINITY LAB — roteiro diário\n\n" + result + "\n")
           PY
       - name: Salvar roteiro como artefato
         uses: actions/upload-artifact@v4
