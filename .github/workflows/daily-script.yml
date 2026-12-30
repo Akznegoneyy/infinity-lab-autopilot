@@ -1,0 +1,57 @@
+name: INFINITY LAB - roteiro diário
+
+on:
+  schedule:
+    - cron: "0 11 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  generate-script:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Gerar roteiro com Gemini
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GEMINI_API_KEY:-}" ]; then
+            echo "::error::GEMINI_API_KEY não está configurada nos Secrets."
+            exit 1
+          fi
+          cat > request.json <<'JSON'
+          {
+            "contents": [{
+              "parts": [{
+                "text": "Crie um roteiro ORIGINAL para um vídeo vertical de 30 segundos do canal INFINITY LAB IA, em português brasileiro. Escolha um tema curioso e verificável de ciência, animais, tecnologia ou fatos surpreendentes. Estruture: título, gancho de 0-3s, narração com duração aproximada de 30s, 5 cenas visuais com descrição para geração de vídeo, textos curtos na tela e pergunta final. Não invente fatos; quando não tiver certeza, não use a afirmação. Não use conteúdo infantilizado, promessas falsas ou material protegido. Responda em Markdown, pronto para produção."
+              }]
+            }],
+            "generationConfig": {
+              "temperature": 0.8,
+              "maxOutputTokens": 1800
+            }
+          }
+          JSON
+          curl --fail-with-body --silent --show-error \
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY}" \
+            -H "Content-Type: application/json" \
+            -d @request.json > response.json
+          python - <<'PY'
+          import json
+          with open("response.json", encoding="utf-8") as f:
+              data = json.load(f)
+          parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+          text = "\n".join(p.get("text", "") for p in parts).strip()
+          if not text:
+              raise SystemExit("Gemini não retornou roteiro. Verifique a chave, a cota e o acesso ao modelo.")
+          with open("roteiro-diario.md", "w", encoding="utf-8") as f:
+              f.write("# INFINITY LAB — roteiro diário\n\n" + text + "\n")
+          PY
+      - name: Salvar roteiro como artefato
+        uses: actions/upload-artifact@v4
+        with:
+          name: roteiro-infinity-lab
+          path: roteiro-diario.md
+          retention-days: 7
