@@ -138,11 +138,6 @@ def video_clip(src,i,seconds):
     run(["ffmpeg","-y","-ss",str(start),"-stream_loop","-1","-i",str(src),"-t",str(seconds),"-vf","scale=1200:2134:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30,eq=contrast=1.08:saturation=1.16,unsharp=5:5:0.3,format=yuv420p","-an","-c:v","libx264","-preset","veryfast","-crf","21",str(out)])
     return out
 
-def image_clip(src,i,seconds):
-    out=AS/f"clip_{i}.mp4"; frames=int(round(seconds*FPS))
-    run(["ffmpeg","-y","-loop","1","-i",str(src),"-t",str(seconds),"-vf",f"scale=1200:2134:force_original_aspect_ratio=increase,crop=1080:1920,zoompan=z='min(zoom+0.0012,1.10)':d={frames}:s=1080x1920:fps=30,eq=contrast=1.08:saturation=1.18,format=yuv420p","-an","-r","30","-c:v","libx264","-preset","veryfast","-crf","22",str(out)])
-    return out
-
 def voice(text):
     # Kokoro-82M: TTS aberto, voz masculina pt-BR, executado localmente em CPU.
     import soundfile as sf
