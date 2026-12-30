@@ -349,3 +349,4 @@ def main():
     (OUT/"roteiro-e-creditos.txt").write_text(d["title"]+"\n\nNARRAÇÃO\n"+d["narration"]+f"\n\nFILMAGENS REAIS: {nvideo} | IMAGENS ANIMADAS: {nimage} | CENAS: {len(clips)}\n\nCRÉDITOS\n"+"\n".join(credits)+"\n\nTrilha original procedural; narração Kokoro-82M, voz masculina pt-BR sintética.\n",encoding="utf-8")
     print(f"VALIDADO: 30s, 1080x1920, {len(clips)} cenas ({nvideo} filmagens + {nimage} imagens licenciadas), voz neural pt-BR, legendas dinâmicas.")
 if __name__=="__main__": main()
+
