@@ -54,8 +54,9 @@ def duration(p):
 def content():
     d=json.loads(Path("content.json").read_text(encoding="utf-8"))
     narration=re.sub(r"\s+"," ",str(d.get("narration","")).strip())
-    if not 48<=len(narration.split())<=82 or not 3<=len(d.get("scenes",[]))<=8:
-        raise ValueError("Roteiro precisa ter 48–82 palavras e entre 3 e 8 cenas relevantes.")
+    if not 65<=len(narration.split())<=82 or not 6<=len(d.get("scenes",[]))<=9:
+        raise ValueError("Roteiro precisa ter 65–82 palavras e entre 6 e 9 cenas relevantes.")
+    narration = narration.rstrip(" .!?") + ". Essa foi mais uma descoberta do INFINITY LAB IA. Até a próxima."
     return {"title":str(d.get("title","INFINITY LAB"))[:80],"narration":narration,"scenes":d["scenes"]}
 
 
@@ -145,8 +146,17 @@ def voice(text):
     p=AS/"voice.wav"
     pipeline=KPipeline(lang_code="p")
     chunks=[]
-    for _, _, audio in pipeline(text, voice="pm_santa", speed=1.0):
-        chunks.append(np.asarray(audio, dtype=np.float32))
+    # Frases em blocos separados: pausas naturais e pequenas variações de ritmo.
+    sentences=[s.strip() for s in re.split(r"(?<=[.!?])\\s+", text) if s.strip()]
+    for sentence in sentences:
+        speed = 0.92 if sentence.endswith("?") else (0.95 if sentence.endswith("!") else 0.98)
+        parts=[]
+        for _, _, audio in pipeline(sentence, voice="pm_santa", speed=speed):
+            parts.append(np.asarray(audio, dtype=np.float32))
+        if parts:
+            chunks.append(np.concatenate(parts))
+            pause=0.38 if sentence.endswith(("?","!")) else 0.24
+            chunks.append(np.zeros(int(24000*pause),dtype=np.float32))
     if not chunks: raise RuntimeError("Kokoro não gerou áudio.")
     audio=np.concatenate(chunks)
     sf.write(str(p), audio, 24000, subtype="PCM_16")
@@ -195,7 +205,10 @@ def main():
     print(f"Fontes visuais obtidas: {len(clips)} filmagens Pixabay.")
     lst=AS/"concat.txt"; lst.write_text("".join(f"file '{p.resolve()}'\n" for p in clips),encoding="utf-8")
     visual=AS/"visual.mp4"; run(["ffmpeg","-y","-f","concat","-safe","0","-i",str(lst),"-c:v","libx264","-preset","veryfast","-crf","21","-pix_fmt","yuv420p",str(visual)])
-    v=voice(d["narration"]); vd=duration(v); m=music(); ass=subtitles(d["title"],d["narration"],vd)
+    v=voice(d["narration"]); vd=duration(v)
+    if vd < 26.0:
+        raise RuntimeError(f"Narração curta demais ({vd:.1f}s): ajuste o roteiro para preencher o vídeo, sem deixar trecho final mudo.")
+    m=music(); ass=subtitles(d["title"],d["narration"],min(vd,30.0))
     final=OUT/"infinity-lab-30s.mp4"
     run(["ffmpeg","-y","-i",str(visual),"-i",str(v),"-i",str(m),"-filter_complex",f"[0:v]subtitles={ass.as_posix()}:fontsdir=/usr/share/fonts/truetype/dejavu[v];[1:a]apad,atrim=0:30,volume=1[voice];[2:a]volume=.18[music];[voice][music]amix=inputs=2:duration=first,loudnorm=I=-16:TP=-1.5:LRA=11[a]","-map","[v]","-map","[a]","-t","30","-r","30","-c:v","libx264","-preset","veryfast","-crf","21","-c:a","aac","-b:a","192k","-movflags","+faststart",str(final)])
     if abs(duration(final)-30)>.25: raise RuntimeError("Duração final inválida.")
