@@ -224,6 +224,14 @@ def search_commons_image(query, visual, i):
     if len(qterms) < 2: return None
     distinctive_animals = {"crow","raven","octopus","elephant","dolphin","whale","penguin","hummingbird","flamingo","giraffe","zebra","kangaroo","koala","panda","tiger","lion","wolf","fox","eagle","owl","parrot","turtle","shark","crocodile","frog","butterfly","bee","bat","sloth"}
     generic = {"blowing","wind","close","up","macro","beautiful","cinematic","view","hitting"}
+    # Sinônimos para busca e validação de cenas de vidro; não aceitar imagens genéricas.
+    semantic_aliases = {
+        "molten": {"melted","liquid","hot"},
+        "glass": {"glassblowing","glassblower","glassmaking","glasswork"},
+        "glowing": {"hot","heated","fire","flame"},
+        "furnace": {"kiln","forge","oven"},
+        "factory": {"workshop","industrial","manufacturing"}
+    }
     core = [w for w in sorted(qterms, key=lambda x:(len(x)<4,x), reverse=True) if w not in generic]
     if not core: core = sorted(qterms)
     queries = []
@@ -253,12 +261,17 @@ def search_commons_image(query, visual, i):
         desc = str(meta.get("ImageDescription",{}).get("value",""))
         plain_desc = re.sub(r"<[^>]+>", " ", desc)
         title_terms, desc_terms = terms(title), terms(plain_desc)
-        matched_title, matched_desc = title_terms & set(core), desc_terms & set(core)
-        score = 7*len(matched_title) + len(matched_desc)
-        # Para espécies inequívocas, o nome do animal no título confirma o assunto.
-        # Nos demais casos, exigir dois conceitos para reduzir falsos positivos.
-        required_hits = 1 if (set(core) & distinctive_animals) else 2
+        expanded_core = set(core)
+        for word in core:
+            expanded_core.update(semantic_aliases.get(word, set()))
+        matched_title, matched_desc = title_terms & expanded_core, desc_terms & expanded_core
+        # Exigir pelo menos dois conceitos distintos, com glass obrigatório
+        # quando a cena trata de vidro; aliases não substituem o objeto principal.
+        primary_ok = ("glass" in qterms and bool(title_terms & {"glass","glassblowing","glassblower","glassmaking","glasswork"}))
+        required_hits = 1 if (set(core) & distinctive_animals) or primary_ok else 2
         if len(matched_title) < required_hits: continue
+        if "glass" in qterms and not primary_ok: continue
+        score = 7*len(matched_title) + len(matched_desc)
         url = info.get("thumburl") or info.get("url")
         if url: ranked.append((score,title,info,lname,lurl,url,meta))
     ranked.sort(key=lambda x:x[0], reverse=True)
