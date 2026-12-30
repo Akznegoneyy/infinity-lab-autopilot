@@ -114,7 +114,11 @@ def get_media(scene,i,title):
     # Sinônimos visuais controlados para conceitos que costumam aparecer com nomes
     # diferentes nos metadados do arquivo (ex.: areia/sílica -> fabricação de vidro).
     aliases = {
-        "silica": {"glass", "quartz"}, "sand": {"glass", "desert", "dunes", "beach"},
+        "silica": {"glass", "quartz", "mineral"}, "quartz": {"mineral", "crystal", "geology", "rock", "silica"},
+        "grain": {"grains", "particle", "sediment", "granular"}, "grains": {"grain", "particle", "sediment", "granular", "sand"},
+        "microscopic": {"micro", "microscope", "macro", "closeup", "detail"}, "micro": {"microscopic", "microscope", "macro", "closeup"},
+        "close": {"closeup", "macro", "detail"}, "up": {"closeup", "macro", "detail"},
+        "sand": {"glass", "desert", "dunes", "beach", "sediment", "grain", "grains"},
         "dune": {"dunes", "desert", "sand", "sahara"}, "dunes": {"dune", "desert", "sand", "sahara"},
         "beach": {"coast", "shoreline", "seaside", "ocean"}, "desert": {"sahara", "arid", "dunes"},
         "melting": {"molten", "furnace", "smelting"}, "heat": {"furnace", "fire"},
