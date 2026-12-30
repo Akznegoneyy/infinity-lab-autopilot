@@ -180,12 +180,21 @@ def get_media(scene,i,title):
             subject_terms = terms(subject_text)
             desc_terms = terms(desc)
             all_terms = title_terms | subject_terms | desc_terms
-            matched = all_terms & query_terms
-            # Exige pelo menos dois termos relacionados e um deles no título/assunto.
-            # Adjetivos extras na consulta não bloqueiam um vídeo cujo objeto principal coincide.
-            minimum = 2 if len(query_terms) >= 2 else 1
-            if len(matched) < minimum: continue
-            if not ((title_terms | subject_terms) & query_terms): continue
+            # Aliases servem apenas para ampliar a pesquisa; nunca provam relevância.
+            # A validação usa exclusivamente os conceitos presentes na consulta original.
+            generic_visual = {"shot","macro","closeup","close","up","footage","video","view","beautiful","cinematic","detail"}
+            core_terms = base_terms - generic_visual
+            if len(core_terms) < 2:
+                core_terms = base_terms
+            title_subject = title_terms | subject_terms
+            primary_hits = title_subject & core_terms
+            description_hits = desc_terms & core_terms
+            # Exige dois conceitos centrais no título/assunto, ou um no título/assunto
+            # acompanhado por pelo menos dois conceitos centrais na descrição.
+            if len(primary_hits) < 2 and not (len(primary_hits) >= 1 and len(description_hits) >= 2):
+                continue
+            if not primary_hits:
+                continue
             # Exclui gravações de tela, jogos, trailers e créditos.
             bad = terms(title_text)
             if ({"screen","recording"}.issubset(bad) or
@@ -194,7 +203,7 @@ def get_media(scene,i,title):
                 {"gameplay"}.issubset(bad) or
                 {"trailer"}.issubset(bad)):
                 continue
-            score = 5 * len(title_terms & query_terms) + 3 * len(subject_terms & query_terms) + len(desc_terms & query_terms)
+            score = 6 * len(title_terms & core_terms) + 4 * len(subject_terms & core_terms) + len(desc_terms & core_terms)
             previous = candidates.get(ident)
             if previous is None or score > previous[0]:
                 candidates[ident] = (score, item)
