@@ -129,6 +129,7 @@ def get_media(scene,i,title):
     safe = [re.sub(r"[^a-z0-9_-]", "", w) for w in words]
     safe = [w for w in safe if w]
     if len(safe) < 2: raise RuntimeError(f"Cena {i}: consulta de pesquisa inválida.")
+    query_terms = set(safe)
     # Busca em camadas: consulta original, combinação temática e sinônimos controlados.
     any_terms = " OR ".join(safe)
     fields = f"(title:({any_terms}) OR description:({any_terms}) OR subject:({any_terms}))"
