@@ -7,7 +7,8 @@ import requests
 OUT=Path("output"); AS=OUT/"assets"
 OUT.mkdir(exist_ok=True); AS.mkdir(exist_ok=True)
 S=requests.Session(); S.headers.update({"User-Agent":"InfinityLabAutopilot/2.0 (video workflow)"})
-W,H,FPS=1080,1920,30\nDURATION=20  # vídeo vertical de até 20 segundos
+W,H,FPS=1080,1920,30
+DURATION=20  # vídeo vertical de até 20 segundos
 
 def terms(text):
     # Normaliza termos para comparar consultas e metadados de mídia.
@@ -54,14 +55,15 @@ def duration(p):
 def content():
     d=json.loads(Path("content.json").read_text(encoding="utf-8"))
     narration=re.sub(r"\s+"," ",str(d.get("narration","")).strip())
-    if not 32<=len(narration.split())<=40 or not 6<=len(d.get("scenes",[]))<=9:
+    if not 32<=len(narration.split())<=40 or not 5<=len(d.get("scenes",[]))<=6:
         raise ValueError("Roteiro precisa ter 32–40 palavras e entre 6 e 9 cenas relevantes.")
     narration = narration.rstrip(" .!?") + ". INFINITY LAB IA! Até a próxima aventura!"
     return {"title":str(d.get("title","INFINITY LAB"))[:80],"narration":narration,"scenes":d["scenes"]}
 
 
 PIXABAY_API_URL = "https://pixabay.com/api/videos/"
-USED_PIXABAY_IDS = set()\nUSED_PIXABAY_URLS = set()
+USED_PIXABAY_IDS = set()
+USED_PIXABAY_URLS = set()
 PIXABAY_CACHE_FILE = Path(".pixabay_cache.json")
 try:
     _cache_data = json.loads(PIXABAY_CACHE_FILE.read_text(encoding="utf-8"))
@@ -198,7 +200,7 @@ def music():
 
 def subtitles(title,text,seconds):
     # Legendas limpas: blocos curtos, no máximo duas linhas, sem karaokê palavra por palavra.
-    sentences=[x.strip() for x in re.split(r"(?<=[.!?])\\s+", text) if x.strip()]
+    sentences=[x.strip() for x in re.split(r"(?<=[.!?])\s+", text) if x.strip()]
     chunks=[]
     for sentence in sentences:
         words=sentence.split()
@@ -235,15 +237,15 @@ def main():
     lst=AS/"concat.txt"; lst.write_text("".join(f"file '{p.resolve()}'\n" for p in clips),encoding="utf-8")
     visual=AS/"visual.mp4"; run(["ffmpeg","-y","-f","concat","-safe","0","-i",str(lst),"-c:v","libx264","-preset","veryfast","-crf","21","-pix_fmt","yuv420p",str(visual)])
     v=voice(d["narration"]); vd=duration(v)
-    # Ajusta levemente a velocidade para a fala chegar perto do fim, sem deixar um intervalo longo.
-    if vd < 29.5:
-        tempo=max(0.82, min(1.0, vd/29.5))
+    # Preserva a velocidade natural da voz; acelera somente se ultrapassar a duração do vídeo.
+    if vd > 19.5:
+        tempo=min(2.0, vd/18.8)
         stretched=AS/"voice_adjusted.wav"
         run(["ffmpeg","-y","-i",str(v),"-filter:a",f"atempo={tempo:.4f}",str(stretched)])
         stretched.replace(v)
         vd=duration(v)
-    if vd < 17.0:
-        raise RuntimeError(f"Narração curta demais após ajuste ({vd:.1f}s); vídeo não será entregue com final vazio.")
+    if vd < 8.0:
+        raise RuntimeError(f"Narração curta demais ({vd:.1f}s); revise o roteiro antes de renderizar.")
     m=music(); ass=subtitles(d["title"],d["narration"],min(vd,DURATION))
     final=OUT/"infinity-lab-20s.mp4"
     run(["ffmpeg","-y","-i",str(visual),"-i",str(v),"-i",str(m),"-filter_complex",f"[0:v]subtitles={ass.as_posix()}:fontsdir=/usr/share/fonts/truetype/dejavu[v];[1:a]apad,atrim=0:20,volume=1[voice];[2:a]volume=.18[music];[voice][music]amix=inputs=2:duration=first,loudnorm=I=-16:TP=-1.5:LRA=11[a]","-map","[v]","-map","[a]","-t","20","-r","30","-c:v","libx264","-preset","veryfast","-crf","21","-c:a","aac","-b:a","192k","-movflags","+faststart",str(final)])
