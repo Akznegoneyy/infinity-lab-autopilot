@@ -216,10 +216,9 @@ def get_media(scene,i,title):
     raise RuntimeError(f"Cena {i}: nenhuma mídia licenciada com correspondência temática suficiente. Consulta: {q}. Exportação cancelada para impedir cenas aleatórias ou repetidas.")
 
 def search_commons_image(query, visual, i):
-    """Busca imagens CC/PD no Commons com consultas alternativas e validação semântica."""
+    """Busca imagens CC/PD no Commons usando título e metadados descritivos."""
     qterms = terms(query) | terms(visual)
     if len(qterms) < 2: return None
-    # Remova palavras genéricas de movimento/estética; preserve o assunto concreto.
     generic = {"blowing","wind","close","up","macro","beautiful","cinematic","view"}
     core = [w for w in sorted(qterms, key=lambda x:(len(x)<4,x), reverse=True) if w not in generic]
     if not core: core = sorted(qterms)
@@ -230,13 +229,12 @@ def search_commons_image(query, visual, i):
     pages_by_title = {}
     for phrase in queries:
         params = {"action":"query","format":"json","generator":"search",
-            "gsrsearch":"filetype:bitmap " + phrase,"gsrnamespace":6,"gsrlimit":50,
+            "gsrsearch":"filetype:bitmap " + phrase,"gsrnamespace":6,"gsrlimit":70,
             "prop":"imageinfo","iiprop":"url|extmetadata","iiurlwidth":1800}
         try:
             response = S.get("https://commons.wikimedia.org/w/api.php",params=params,timeout=45)
             response.raise_for_status()
-            pages = response.json().get("query",{}).get("pages",{})
-            pages_by_title.update(pages)
+            pages_by_title.update(response.json().get("query",{}).get("pages",{}))
         except Exception as exc:
             print(f"Busca Wikimedia Commons ({phrase}) falhou: {exc}")
     ranked = []
@@ -248,20 +246,23 @@ def search_commons_image(query, visual, i):
         lurl = str(meta.get("LicenseUrl",{}).get("value",""))
         if not ("CC" in lname.upper() or "PUBLIC DOMAIN" in lname.upper() or "CC0" in lname.upper()):
             continue
-        matched = terms(title) & set(core)
-        # Um termo distintivo no título já pode ser suficiente após busca específica;
-        # a pontuação prioriza imagens que correspondem a mais de um conceito.
-        if not matched: continue
+        desc = str(meta.get("ImageDescription",{}).get("value",""))
+        plain_desc = re.sub(r"<[^>]+>", " ", desc)
+        title_terms, desc_terms = terms(title), terms(plain_desc)
+        matched_title, matched_desc = title_terms & set(core), desc_terms & set(core)
+        score = 5*len(matched_title) + 2*len(matched_desc)
+        if not matched_title and not matched_desc: continue
+        if len(core) > 1 and not matched_title and len(matched_desc) < 2: continue
         url = info.get("thumburl") or info.get("url")
-        if url:
-            ranked.append((len(matched), title, info, lname, lurl, url, meta))
+        if url: ranked.append((score,title,info,lname,lurl,url,meta))
     ranked.sort(key=lambda x:x[0], reverse=True)
-    for _, title, info, lname, lurl, url, meta in ranked[:12]:
+    for _, title, info, lname, lurl, url, meta in ranked[:20]:
         try:
             suffix = Path(urlparse(url).path).suffix.lower()
             if suffix not in {".jpg",".jpeg",".png",".webp"}: suffix = ".jpg"
             path = download(url, AS/f"source_{i}{suffix}", max_bytes=25000000)
             author = str(meta.get("Artist",{}).get("value","Autor Wikimedia Commons"))
+            author = re.sub(r"<[^>]+>", " ", author).strip()
             page_url = str(info.get("descriptionurl","https://commons.wikimedia.org/wiki/"+quote(title.replace(" ","_"))))
             return path, {"title":title,"author":author,"license":lname+" "+lurl,"url":page_url,"type":"image"}, "image"
         except Exception as exc:
