@@ -136,7 +136,14 @@ def get_media(scene, i, title):
 
 def video_clip(src,i,seconds):
     out=AS/f"clip_{i}.mp4"; dur=duration(src); start=max(0,min(dur-seconds,dur*.15))
-    run(["ffmpeg","-y","-ss",str(start),"-stream_loop","-1","-i",str(src),"-t",str(seconds),"-vf","scale=1200:2134:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30,eq=contrast=1.08:saturation=1.16,unsharp=5:5:0.3,format=yuv420p","-an","-c:v","libx264","-preset","veryfast","-crf","21",str(out)])
+    frames=max(1,int(round(seconds*FPS)))
+    # Movimento de câmera digital muito sutil alternado, com acabamento cinematográfico.
+    if i % 2:
+        motion="zoompan=z='min(zoom+0.00065,1.045)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+    else:
+        motion="zoompan=z='max(1.0,1.045-on*0.00065)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+    vf=f"scale=1200:2134:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,fps=30,{motion}:d={frames}:s=1080x1920:fps=30,eq=contrast=1.10:saturation=1.20:brightness=0.01,unsharp=5:5:0.35,fade=t=in:st=0:d=0.16,fade=t=out:st={max(0,seconds-0.16):.3f}:d=0.16,format=yuv420p"
+    run(["ffmpeg","-y","-ss",str(start),"-stream_loop","-1","-i",str(src),"-t",str(seconds),"-vf",vf,"-an","-c:v","libx264","-preset","veryfast","-crf","21",str(out)])
     return out
 
 def voice(text):
@@ -170,11 +177,18 @@ def music():
         m=(t>=k*7.5)&(t<(k+1)*7.5); x=t[m]-k*7.5
         env=np.minimum(1,x/.8)*np.minimum(1,(7.5-x)/1.0)
         for j,f in enumerate(ch): y[m]+=.018/(j+1)*(np.sin(2*np.pi*f*x)+.2*np.sin(4*np.pi*f*x))*env
+    # Pulso de aventura crescente, notas brilhantes e impactos suaves nas viradas.
     for b in np.arange(0,30,.5):
-        p=int(b*sr); n=min(int(.15*sr),len(t)-p); x=np.arange(n)/sr
-        y[p:p+n]+=.045*np.sin(2*np.pi*(55 if b%1==0 else 105)*x)*np.exp(-x*24)
+        p=int(b*sr); n=min(int(.22*sr),len(t)-p); x=np.arange(n)/sr
+        strength=.65+.35*(b/30)
+        y[p:p+n]+=.050*strength*np.sin(2*np.pi*(55 if b%1==0 else 105)*x)*np.exp(-x*19)
+    for b in np.arange(.25,30,.5):
+        p=int(b*sr); n=min(int(.12*sr),len(t)-p); x=np.arange(n)/sr
+        y[p:p+n]+=.012*np.sin(2*np.pi*(660+((int(b*2)%4)*110))*x)*np.exp(-x*28)
+    # Crescendo final para dar sensação de conquista, sem competir com a voz.
+    y*=np.linspace(.72,1.18,len(y),dtype=np.float32)
     rng=np.random.default_rng(7); noise=rng.normal(0,1,len(t)).astype(np.float32)
-    y+=np.convolve(noise,np.ones(180,dtype=np.float32)/180,mode="same")*.008
+    y+=np.convolve(noise,np.ones(180,dtype=np.float32)/180,mode="same")*.006
     y*=np.minimum(1,t/1.0)*np.minimum(1,(30-t)/1.2)
     y=y/max(.001,float(np.max(np.abs(y))))*.20
     stereo=np.stack([y,np.roll(y,130)],axis=1); path=AS/"music.wav"
