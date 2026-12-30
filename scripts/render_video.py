@@ -103,14 +103,18 @@ def archive_media(item, i, query_terms):
     creator = str(item.get("creator", "Autor indicado no Internet Archive"))
     return path, {"title": title, "author": creator, "license": actual_license, "url": f"https://archive.org/details/{quote(ident, safe='')}", "type": "video"}
 
+USED_IDENTIFIERS = set()
+
 def get_media(scene,i,title):
     q = str(scene.get("video_query") or scene.get("visual") or title)
     query_terms = terms(q)
-    if not query_terms: raise RuntimeError(f"Cena {i}: consulta visual vazia.")
+    if len(query_terms) < 2:
+        raise RuntimeError(f"Cena {i}: consulta visual pouco específica: {q}")
     words = sorted(query_terms, key=lambda x: (len(x) < 4, x), reverse=True)[:6]
     safe = [re.sub(r"[^a-z0-9_-]", "", w) for w in words]
     safe = [w for w in safe if w]
-    if not safe: raise RuntimeError(f"Cena {i}: não há termos de pesquisa válidos.")
+    if len(safe) < 2: raise RuntimeError(f"Cena {i}: consulta de pesquisa inválida.")
+    # Busca ampla, mas a seleção final exige correspondência real em vários termos.
     any_terms = " OR ".join(safe)
     fields = f"(title:({any_terms}) OR description:({any_terms}) OR subject:({any_terms}))"
     license_filter = "(licenseurl:*creativecommons.org* OR licenseurl:*publicdomain*)"
@@ -119,7 +123,7 @@ def get_media(scene,i,title):
         f"mediatype:movies AND licenseurl:*publicdomain* AND {fields}",
         f"mediatype:movies AND licenseurl:*creativecommons.org* AND {fields}"
     ]
-    seen = set()
+    candidates = {}
     for search_query in queries:
         try: items = search_archive_video(search_query)
         except Exception as e:
@@ -127,22 +131,40 @@ def get_media(scene,i,title):
             continue
         for item in items:
             ident = item.get("identifier", "")
-            if not ident or ident in seen: continue
-            seen.add(ident)
+            if not ident or ident in USED_IDENTIFIERS: continue
             title_text = str(item.get("title", ""))
-            desc = str(item.get("description", ""))[:1800]
+            desc = str(item.get("description", ""))[:2500]
             subjects = item.get("subject", [])
             if isinstance(subjects, str): subjects = [subjects]
-            match = terms(title_text + " " + desc + " " + " ".join(map(str, subjects)))
-            if not (match & query_terms): continue
-            try:
-                result = archive_media(item, i, query_terms)
-                if result:
-                    print(f"Cena {i}: filmagem licenciada — {result[1]['title']}")
-                    return result
-            except Exception as e:
-                print(f"Vídeo do Internet Archive ignorado: {e}")
-    raise RuntimeError(f"Cena {i}: nenhuma filmagem gratuita licenciada e relacionada foi encontrada após buscas ampliadas. Exportação cancelada para evitar imagens aleatórias.")
+            subject_text = " ".join(map(str, subjects))
+            title_terms = terms(title_text)
+            subject_terms = terms(subject_text)
+            all_terms = terms(title_text + " " + desc + " " + subject_text)
+            matched = all_terms & query_terms
+            # Um único termo genérico nunca basta. Exige pelo menos 2 termos
+            # ou 60% da consulta, além de ao menos 1 termo no título/assunto.
+            minimum = max(2, int(len(query_terms) * 0.60 + 0.999))
+            if len(matched) < minimum: continue
+            if not ((title_terms | subject_terms) & query_terms): continue
+            # Exclui gravações de tela e itens cuja própria identificação sinaliza créditos.
+            bad = terms(title_text)
+            if {"screen","recording"}.issubset(bad) or {"end","credits"}.issubset(bad) or {"closing","credits"}.issubset(bad):
+                continue
+            score = 4 * len(title_terms & query_terms) + 3 * len(subject_terms & query_terms) + len(terms(desc) & query_terms)
+            previous = candidates.get(ident)
+            if previous is None or score > previous[0]:
+                candidates[ident] = (score, item)
+    ranked = sorted(candidates.values(), key=lambda x: x[0], reverse=True)
+    for score, item in ranked[:30]:
+        try:
+            result = archive_media(item, i, query_terms)
+            if result:
+                USED_IDENTIFIERS.add(item.get("identifier", ""))
+                print(f"Cena {i}: filmagem licenciada e relevante (score {score}) — {result[1]['title']}")
+                return result
+        except Exception as e:
+            print(f"Vídeo do Internet Archive ignorado: {e}")
+    raise RuntimeError(f"Cena {i}: nenhuma filmagem licenciada com correspondência temática suficiente. Consulta: {q}. Exportação cancelada para impedir cenas aleatórias ou repetidas.")
 
 def video_clip(src,i):
     out=AS/f"clip_{i}.mp4"; dur=duration(src); start=max(0,min(dur-6,dur*.15))
