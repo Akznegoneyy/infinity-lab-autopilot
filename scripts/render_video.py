@@ -238,6 +238,12 @@ def search_commons_image(query, visual, i):
     for count in (4, 2, 1):
         phrase = " ".join(core[:count])
         if phrase and phrase not in queries: queries.append(phrase)
+    # Consultas próprias para oficinas de vidro: a busca por todos os termos
+    # juntos costuma perder vídeos e fotografias catalogados apenas como
+    # "glassblowing" ou "glass making".
+    if "glass" in qterms:
+        for phrase in ("glassblowing", "glass blowing", "glass making", "glass furnace", "glass workshop"):
+            if phrase not in queries: queries.append(phrase)
     pages_by_title = {}
     for phrase in queries:
         params = {"action":"query","format":"json","generator":"search",
