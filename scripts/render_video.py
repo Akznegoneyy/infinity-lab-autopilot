@@ -21,102 +21,76 @@ def content():
         raise ValueError("Roteiro precisa ter 48–76 palavras e exatamente 5 cenas.")
     return {"title":str(d.get("title","INFINITY LAB"))[:80],"narration":narration,"scenes":d["scenes"]}
 
-def search_commons(q,kind):
-    p={"action":"query","generator":"search","gsrsearch":f"filetype:{kind} {q}","gsrnamespace":6,"gsrlimit":12,"prop":"imageinfo","iiprop":"url|extmetadata|size","iiurlwidth":1280,"format":"json"}
-    last=None
-    for attempt in range(5):
-        try:
-            r=S.get("https://commons.wikimedia.org/w/api.php",params=p,timeout=45)
-            r.raise_for_status()
-            data=r.json()
-            if "error" in data:
-                code=data["error"].get("code","")
-                if code=="cirrussearch-too-busy-error":
-                    raise RuntimeError(str(data["error"]))
-                raise RuntimeError(str(data["error"]))
-            return list((data.get("query",{}).get("pages",{}) or {}).values())
-        except Exception as e:
-            last=e
-            if attempt<4:
-                wait=[15,30,45,60][attempt]
-                print(f"Wikimedia indisponível; nova tentativa em {wait}s ({attempt+1}/5): {e}")
-                import time
-                time.sleep(wait)
-    raise RuntimeError(f"Wikimedia falhou após 5 tentativas: {last}")
-
-def search_wikipedia_image(query):
-    # Fallback independente do mecanismo de busca do Wikimedia Commons.
-    endpoint="https://en.wikipedia.org/w/rest.php/v1/search/page"
-    r=S.get(endpoint,params={"q":query,"limit":5},timeout=30)
+def search_archive_video(query):
+    # Internet Archive: busca independente do Wikimedia, apenas itens com licença aberta.
+    params = {
+        "q": f'mediatype:movies AND ({query})',
+        "fl[]": ["identifier","title","description","licenseurl","creator"],
+        "rows": 30, "page": 1, "output": "json"
+    }
+    r = S.get("https://archive.org/advancedsearch.php", params=params, timeout=35)
     r.raise_for_status()
-    pages=r.json().get("pages",[])
-    for page in pages:
-        key=page.get("key")
-        if not key: continue
-        sr=S.get("https://en.wikipedia.org/api/rest_v1/page/summary/"+quote(key,safe=""),timeout=30)
-        if not sr.ok: continue
-        data=sr.json()
-        thumb=(data.get("originalimage") or data.get("thumbnail") or {}).get("source")
-        if thumb:
-            return thumb, {"title":data.get("title",key),"author":"Ver página de origem","license":"Consultar licença da imagem na página de origem","url":data.get("content_urls",{}).get("desktop",{}).get("page","https://en.wikipedia.org/wiki/"+quote(key.replace(" ","_")))}
-    return None
+    return r.json().get("response", {}).get("docs", [])
 
-def credit(page,info):
-    ex=info.get("extmetadata",{}) or {}
-    def val(k,default): return re.sub("<[^>]+>","",str(ex.get(k,{}).get("value",default))).strip()
-    title=page.get("title","Arquivo Wikimedia Commons")
-    return {"title":title,"author":val("Artist","Autor não identificado"),"license":val("LicenseShortName","Licença a confirmar"),"url":info.get("descriptionurl") or "https://commons.wikimedia.org/wiki/"+quote(title.replace(" ","_"))}
-
-def download(url,path,limit=90_000_000):
-    with S.get(url,stream=True,timeout=(20,90)) as r:
-        r.raise_for_status()
-        if int(r.headers.get("Content-Length","0") or 0)>limit: raise ValueError("Arquivo acima do limite")
-        n=0
-        with open(path,"wb") as f:
-            for b in r.iter_content(524288):
-                n+=len(b)
-                if n>limit: raise ValueError("Arquivo acima do limite")
-                f.write(b)
-    if Path(path).stat().st_size<20000: raise ValueError("Arquivo incompleto")
-    return Path(path)
-
-def terms(value):
-    value=unicodedata.normalize("NFKD",str(value).lower())
-    value="".join(ch for ch in value if not unicodedata.combining(ch))
-    return {x for x in re.findall(r"[a-z]{4,}",value) if x not in {"with","from","this","that","real","video","footage","close","shot","view","scene"}}
+def archive_media(item, i, query_terms):
+    ident = item.get("identifier", "")
+    if not ident: return None
+    license_url = str(item.get("licenseurl", "")).lower()
+    # Só aceita Creative Commons ou domínio público; não presume licença.
+    if not any(x in license_url for x in ("creativecommons.org/licenses/", "creativecommons.org/publicdomain/")):
+        return None
+    metadata_url = f"https://archive.org/metadata/{quote(ident, safe='')}"
+    meta = S.get(metadata_url, timeout=35)
+    meta.raise_for_status()
+    files = meta.json().get("files", [])
+    candidates = []
+    for file in files:
+        name = str(file.get("name", ""))
+        if Path(name).suffix.lower() not in {".mp4", ".webm", ".mov"}: continue
+        if int(file.get("size", 0) or 0) > 90000000: continue
+        if file.get("source") == "metadata": continue
+        candidates.append(file)
+    if not candidates: return None
+    # Preferência por MP4 e arquivos de tamanho razoável.
+    candidates.sort(key=lambda x: (Path(x["name"]).suffix.lower() != ".mp4", int(x.get("size", 0) or 0)))
+    file = candidates[0]
+    url = f"https://archive.org/download/{quote(ident, safe='')}/{quote(file['name'], safe='/')}"
+    path = download(url, AS / f"source_{i}{Path(file['name']).suffix.lower()}")
+    title = str(item.get("title", ident))
+    creator = str(item.get("creator", "Autor indicado no Internet Archive"))
+    return path, {"title": title, "author": creator, "license": license_url, "url": f"https://archive.org/details/{quote(ident, safe='')}", "type": "video"}
 
 def get_media(scene,i,title):
-    q=str(scene.get("video_query") or scene.get("visual") or title)
-    query_terms=terms(q)
-    if not query_terms:
-        raise RuntimeError(f"Cena {i}: consulta visual vazia.")
-    queries=[q, " ".join(sorted(query_terms)[:5]), q+" "+title]
-    seen=set()
+    q = str(scene.get("video_query") or scene.get("visual") or title)
+    query_terms = terms(q)
+    if not query_terms: raise RuntimeError(f"Cena {i}: consulta visual vazia.")
+    # Tenta combinações curtas para evitar buscas excessivamente restritivas.
+    words = sorted(query_terms)
+    queries = [q, " AND ".join(words[:3]), " ".join(words[:2])]
+    seen = set()
     for term in queries:
         try:
-            pages=search_commons(term,"video")
+            items = search_archive_video(term)
         except Exception as e:
-            print("Busca de filmagem:",e)
+            print(f"Internet Archive indisponível para '{term}': {e}")
             continue
-        for page in pages:
-            name=str(page.get("title",""))
-            if not (terms(name) & query_terms):
-                continue
-            info=(page.get("imageinfo") or [{}])[0]
-            url=info.get("url","")
-            ext=Path(urlparse(url).path).suffix.lower()
-            if ext not in {".webm",".ogv",".mp4",".mov"} or int(info.get("size",0) or 0)>90000000:
-                continue
-            if url in seen: continue
-            seen.add(url)
+        for item in items:
+            title_text = str(item.get("title", ""))
+            desc = str(item.get("description", ""))[:1200]
+            match = terms(title_text + " " + desc)
+            # Exige pelo menos um termo específico em título/descrição.
+            if not (match & query_terms): continue
+            ident = item.get("identifier", "")
+            if not ident or ident in seen: continue
+            seen.add(ident)
             try:
-                path=download(url,AS/f"source_{i}{ext}")
-                credit_data=credit(page,info); credit_data["type"]="video"
-                print(f"Cena {i}: filmagem real relacionada — {credit_data['title']}")
-                return path,credit_data
+                result = archive_media(item, i, query_terms)
+                if result:
+                    print(f"Cena {i}: filmagem licenciada — {result[1]['title']}")
+                    return result
             except Exception as e:
-                print("Filmagem ignorada:",e)
-    raise RuntimeError(f"Cena {i}: nenhuma filmagem gratuita claramente relacionada ao tema. Exportação cancelada para evitar cenas aleatórias ou imagens estáticas.")
+                print(f"Vídeo do Internet Archive ignorado: {e}")
+    raise RuntimeError(f"Cena {i}: nenhuma filmagem gratuita com licença aberta e correspondência encontrada. Exportação cancelada para evitar imagens aleatórias.")
 
 def video_clip(src,i):
     out=AS/f"clip_{i}.mp4"; dur=duration(src); start=max(0,min(dur-6,dur*.15))
