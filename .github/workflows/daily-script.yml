@@ -96,17 +96,59 @@ jobs:
           open("content.json","w",encoding="utf-8").write(text)
           PY
 
+      - name: Validar roteiro antes da renderização
+        run: |
+          python - <<'PY'
+          import json, re
+          d=json.load(open("content.json",encoding="utf-8"))
+          assert isinstance(d.get("title"),str) and d["title"].strip(), "Título ausente."
+          narration=re.sub(r"\\s+"," ",str(d.get("narration",""))).strip()
+          words=narration.split()
+          assert 48 <= len(words) <= 76, f"Narração fora do intervalo: {len(words)} palavras."
+          scenes=d.get("scenes")
+          assert isinstance(scenes,list) and len(scenes)==5, "O roteiro precisa conter exatamente 5 cenas."
+          queries=[]
+          for i,s in enumerate(scenes,1):
+              assert all(isinstance(s.get(k),str) and s[k].strip() for k in ("visual","video_query","caption")), f"Cena {i}: campo ausente."
+              q=" ".join(s["video_query"].lower().split())
+              assert 3 <= len(q.split()) <= 6, f"Cena {i}: video_query precisa ter 3 a 6 palavras."
+              assert q not in queries, f"Cena {i}: consulta repetida."
+              queries.append(q)
+          print(f"ROTEIRO VALIDADO: {len(words)} palavras, 5 cenas, 5 consultas distintas.")
+          PY
+
       - name: Renderizar vídeo vertical com narração
         run: python scripts/render_video.py
 
       - name: Validar arquivo MP4
         run: |
-          ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 output/infinity-lab-30s.mp4
+          set -euo pipefail
           test -s output/infinity-lab-30s.mp4
+          ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height,r_frame_rate -of json output/infinity-lab-30s.mp4 > video-stream.json
+          ffprobe -v error -select_streams a:0 -show_entries stream=codec_name,sample_rate,channels -of json output/infinity-lab-30s.mp4 > audio-stream.json
+          ffprobe -v error -show_entries format=duration -of json output/infinity-lab-30s.mp4 > format.json
+          python - <<'PY'
+          import json
+          v=json.load(open("video-stream.json"))["streams"][0]
+          a=json.load(open("audio-stream.json"))["streams"][0]
+          f=json.load(open("format.json"))["format"]
+          duration=float(f["duration"])
+          assert v["width"]==1080 and v["height"]==1920, f"Resolução inválida: {v['width']}x{v['height']}"
+          assert a.get("codec_name")=="aac", "Áudio AAC ausente."
+          assert 29.7 <= duration <= 30.3, f"Duração inválida: {duration:.2f}s"
+          print(f"MP4 VALIDADO: {duration:.2f}s, 1080x1920, vídeo {v['codec_name']}, áudio AAC.")
+          PY
 
-      - name: Salvar vídeo e roteiro
+      - name: Salvar vídeo, roteiro e diagnóstico
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: infinity-lab-video-diario
-          path: output/
-          retention-days: 7
+          path: |
+            output/
+            content.json
+            video-stream.json
+            audio-stream.json
+            format.json
+          if-no-files-found: ignore
+          retention-days: 30
