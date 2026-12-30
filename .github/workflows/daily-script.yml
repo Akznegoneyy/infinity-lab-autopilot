@@ -57,8 +57,8 @@ jobs:
           python - <<'PY'
           import json
           prompt = """Crie um roteiro ORIGINAL para um vídeo vertical de 30 segundos do canal INFINITY LAB IA, em português brasileiro. Escolha um tema curioso, verificável e visualmente interessante de ciência, animais ou tecnologia. Evite afirmações incertas. Entregue SOMENTE JSON válido, sem markdown, com este formato exato:
-          {"title":"título curto","narration":"narração de 48 a 76 palavras em português brasileiro, natural, expressiva e com ritmo de vídeo curto","scenes":[{"visual":"descrição visual concreta","video_query":"3 to 6 English keywords to find real video footage on Wikimedia Commons","caption":"frase curta de até 7 palavras"}]}
-          Inclua exatamente 5 cenas em sequência. Priorize filmagens reais e específicas; cada cena deve corresponder à fala. Escreva video_query em inglês, com termos concretos. Não peça para o espectador fazer nada perigoso. Não invente fontes nem estatísticas."""
+          {"title":"título curto","narration":"narração de 48 a 76 palavras em português brasileiro, natural, expressiva e com ritmo de vídeo curto","scenes":[{"visual":"descrição visual concreta","video_query":"3 to 6 English keywords to find real licensed video footage in the Internet Archive","caption":"frase curta de até 7 palavras"}]}
+          Inclua exatamente 5 cenas em sequência. Priorize filmagens reais e específicas; cada cena deve corresponder à fala. Escreva video_query em inglês, com termos concretos e pesquisáveis no Internet Archive. Não peça para o espectador fazer nada perigoso. Não invente fontes nem estatísticas."""
           json.dump({"contents":[{"parts":[{"text":prompt}]}],"generationConfig":{"temperature":0.75,"maxOutputTokens":1400,"responseMimeType":"application/json"}},open("request.json","w",encoding="utf-8"),ensure_ascii=False)
           PY
           HTTP=000
