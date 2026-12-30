@@ -54,8 +54,8 @@ def duration(p):
 def content():
     d=json.loads(Path("content.json").read_text(encoding="utf-8"))
     narration=re.sub(r"\s+"," ",str(d.get("narration","")).strip())
-    if not 65<=len(narration.split())<=82 or not 6<=len(d.get("scenes",[]))<=9:
-        raise ValueError("Roteiro precisa ter 65–82 palavras e entre 6 e 9 cenas relevantes.")
+    if not 65<=len(narration.split())<=95 or not 6<=len(d.get("scenes",[]))<=9:
+        raise ValueError("Roteiro precisa ter 65–95 palavras e entre 6 e 9 cenas relevantes.")
     narration = narration.rstrip(" .!?") + ". Essa foi mais uma descoberta do INFINITY LAB IA. Até a próxima."
     return {"title":str(d.get("title","INFINITY LAB"))[:80],"narration":narration,"scenes":d["scenes"]}
 
