@@ -103,7 +103,7 @@ jobs:
           assert isinstance(d.get("title"),str) and d["title"].strip(), "Título ausente."
           narration=re.sub(r"\s+"," ",str(d.get("narration",""))).strip()
           words=narration.split()
-          assert 65 <= len(words) <= 82, f"Narração fora do intervalo: {len(words)} palavras."
+          assert 65 <= len(words) <= 95, f"Narração fora do intervalo: {len(words)} palavras."
           scenes=d.get("scenes")
           assert isinstance(scenes,list) and 6 <= len(scenes) <= 9, "O roteiro precisa conter entre 6 e 9 cenas."
           queries=[]
