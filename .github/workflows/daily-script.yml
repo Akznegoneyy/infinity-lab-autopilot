@@ -38,7 +38,7 @@ jobs:
               and "gemini" in m.get("name", "").lower()
               and "flash" in m.get("name", "").lower()
           ]
-          preferred = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
+          preferred = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
           for p in preferred:
               match = next((m for m in models if m.rsplit("/", 1)[-1] == p), None)
               if match:
