@@ -18,6 +18,36 @@ def terms(text):
     return {token for token in tokens if token not in stop}
 
 def run(cmd): subprocess.run(cmd,check=True)
+
+def download(url, path, max_bytes=90000000):
+    # Download seguro com timeout, tentativas e limite de tamanho.
+    last_error = None
+    for attempt in range(3):
+        tmp = path.with_suffix(path.suffix + ".part")
+        try:
+            with S.get(url, stream=True, timeout=(20, 90)) as response:
+                response.raise_for_status()
+                ctype = response.headers.get("Content-Type", "").lower()
+                if "text/html" in ctype or "application/json" in ctype:
+                    raise RuntimeError(f"Resposta não é um arquivo de vídeo ({ctype}).")
+                total = 0
+                with open(tmp, "wb") as out:
+                    for chunk in response.iter_content(chunk_size=1024*512):
+                        if not chunk: continue
+                        total += len(chunk)
+                        if total > max_bytes: raise RuntimeError("Vídeo excede o limite de download.")
+                        out.write(chunk)
+            if total < 100000: raise RuntimeError("Arquivo baixado está vazio ou incompleto.")
+            tmp.replace(path)
+            return path
+        except Exception as exc:
+            last_error = exc
+            tmp.unlink(missing_ok=True)
+            if attempt < 2:
+                import time
+                time.sleep(2 * (attempt + 1))
+    raise RuntimeError(f"Falha ao baixar vídeo: {last_error}")
+
 def duration(p):
     return float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","default=nw=1:nk=1",str(p)],text=True).strip())
 
@@ -29,13 +59,12 @@ def content():
     return {"title":str(d.get("title","INFINITY LAB"))[:80],"narration":narration,"scenes":d["scenes"]}
 
 def search_archive_video(query):
-    # Internet Archive: busca independente do Wikimedia, apenas itens com licença aberta.
     params = {
-        "q": f'mediatype:movies AND ({query})',
-        "fl[]": ["identifier","title","description","licenseurl","creator"],
-        "rows": 30, "page": 1, "output": "json"
+        "q": query,
+        "fl[]": ["identifier","title","description","licenseurl","creator","subject","collection"],
+        "rows": 60, "page": 1, "output": "json"
     }
-    r = S.get("https://archive.org/advancedsearch.php", params=params, timeout=35)
+    r = S.get("https://archive.org/advancedsearch.php", params=params, timeout=45)
     r.raise_for_status()
     return r.json().get("response", {}).get("docs", [])
 
@@ -43,53 +72,69 @@ def archive_media(item, i, query_terms):
     ident = item.get("identifier", "")
     if not ident: return None
     license_url = str(item.get("licenseurl", "")).lower()
-    # Só aceita Creative Commons ou domínio público; não presume licença.
     if not any(x in license_url for x in ("creativecommons.org/licenses/", "creativecommons.org/publicdomain/")):
         return None
     metadata_url = f"https://archive.org/metadata/{quote(ident, safe='')}"
-    meta = S.get(metadata_url, timeout=35)
+    meta = S.get(metadata_url, timeout=45)
     meta.raise_for_status()
-    files = meta.json().get("files", [])
+    record = meta.json()
+    actual_license = str(record.get("metadata", {}).get("licenseurl", license_url)).lower()
+    if not any(x in actual_license for x in ("creativecommons.org/licenses/", "creativecommons.org/publicdomain/")):
+        return None
     candidates = []
-    for file in files:
+    for file in record.get("files", []):
         name = str(file.get("name", ""))
-        if Path(name).suffix.lower() not in {".mp4", ".webm", ".mov"}: continue
-        if int(file.get("size", 0) or 0) > 90000000: continue
+        if Path(name).suffix.lower() not in {".mp4", ".webm", ".mov", ".m4v", ".ogv"}: continue
         if file.get("source") == "metadata": continue
+        try: size = int(file.get("size", 0) or 0)
+        except (TypeError, ValueError): size = 0
+        if size and size > 90000000: continue
         candidates.append(file)
     if not candidates: return None
-    # Preferência por MP4 e arquivos de tamanho razoável.
-    candidates.sort(key=lambda x: (Path(x["name"]).suffix.lower() != ".mp4", int(x.get("size", 0) or 0)))
+    candidates.sort(key=lambda x: (
+        Path(x["name"]).suffix.lower() != ".mp4",
+        int(x.get("size", 0) or 0) == 0,
+        int(x.get("size", 0) or 0)
+    ))
     file = candidates[0]
     url = f"https://archive.org/download/{quote(ident, safe='')}/{quote(file['name'], safe='/')}"
     path = download(url, AS / f"source_{i}{Path(file['name']).suffix.lower()}")
     title = str(item.get("title", ident))
     creator = str(item.get("creator", "Autor indicado no Internet Archive"))
-    return path, {"title": title, "author": creator, "license": license_url, "url": f"https://archive.org/details/{quote(ident, safe='')}", "type": "video"}
+    return path, {"title": title, "author": creator, "license": actual_license, "url": f"https://archive.org/details/{quote(ident, safe='')}", "type": "video"}
 
 def get_media(scene,i,title):
     q = str(scene.get("video_query") or scene.get("visual") or title)
     query_terms = terms(q)
     if not query_terms: raise RuntimeError(f"Cena {i}: consulta visual vazia.")
-    # Tenta combinações curtas para evitar buscas excessivamente restritivas.
-    words = sorted(query_terms)
-    queries = [q, " AND ".join(words[:3]), " ".join(words[:2])]
+    words = sorted(query_terms, key=lambda x: (len(x) < 4, x), reverse=True)[:6]
+    safe = [re.sub(r"[^a-z0-9_-]", "", w) for w in words]
+    safe = [w for w in safe if w]
+    if not safe: raise RuntimeError(f"Cena {i}: não há termos de pesquisa válidos.")
+    any_terms = " OR ".join(safe)
+    fields = f"(title:({any_terms}) OR description:({any_terms}) OR subject:({any_terms}))"
+    license_filter = "(licenseurl:*creativecommons.org* OR licenseurl:*publicdomain*)"
+    queries = [
+        f"mediatype:movies AND {license_filter} AND {fields}",
+        f"mediatype:movies AND licenseurl:*publicdomain* AND {fields}",
+        f"mediatype:movies AND licenseurl:*creativecommons.org* AND {fields}"
+    ]
     seen = set()
-    for term in queries:
-        try:
-            items = search_archive_video(term)
+    for search_query in queries:
+        try: items = search_archive_video(search_query)
         except Exception as e:
-            print(f"Internet Archive indisponível para '{term}': {e}")
+            print(f"Busca no Internet Archive falhou: {e}")
             continue
         for item in items:
-            title_text = str(item.get("title", ""))
-            desc = str(item.get("description", ""))[:1200]
-            match = terms(title_text + " " + desc)
-            # Exige pelo menos um termo específico em título/descrição.
-            if not (match & query_terms): continue
             ident = item.get("identifier", "")
             if not ident or ident in seen: continue
             seen.add(ident)
+            title_text = str(item.get("title", ""))
+            desc = str(item.get("description", ""))[:1800]
+            subjects = item.get("subject", [])
+            if isinstance(subjects, str): subjects = [subjects]
+            match = terms(title_text + " " + desc + " " + " ".join(map(str, subjects)))
+            if not (match & query_terms): continue
             try:
                 result = archive_media(item, i, query_terms)
                 if result:
@@ -97,7 +142,7 @@ def get_media(scene,i,title):
                     return result
             except Exception as e:
                 print(f"Vídeo do Internet Archive ignorado: {e}")
-    raise RuntimeError(f"Cena {i}: nenhuma filmagem gratuita com licença aberta e correspondência encontrada. Exportação cancelada para evitar imagens aleatórias.")
+    raise RuntimeError(f"Cena {i}: nenhuma filmagem gratuita licenciada e relacionada foi encontrada após buscas ampliadas. Exportação cancelada para evitar imagens aleatórias.")
 
 def video_clip(src,i):
     out=AS/f"clip_{i}.mp4"; dur=duration(src); start=max(0,min(dur-6,dur*.15))
