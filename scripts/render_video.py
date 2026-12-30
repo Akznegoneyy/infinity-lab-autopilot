@@ -23,10 +23,26 @@ def content():
 
 def search_commons(q,kind):
     p={"action":"query","generator":"search","gsrsearch":f"filetype:{kind} {q}","gsrnamespace":6,"gsrlimit":12,"prop":"imageinfo","iiprop":"url|extmetadata|size","iiurlwidth":1280,"format":"json"}
-    r=S.get("https://commons.wikimedia.org/w/api.php",params=p,timeout=30); r.raise_for_status()
-    data=r.json()
-    if "error" in data: raise RuntimeError(str(data["error"]))
-    return list((data.get("query",{}).get("pages",{}) or {}).values())
+    last=None
+    for attempt in range(5):
+        try:
+            r=S.get("https://commons.wikimedia.org/w/api.php",params=p,timeout=45)
+            r.raise_for_status()
+            data=r.json()
+            if "error" in data:
+                code=data["error"].get("code","")
+                if code=="cirrussearch-too-busy-error":
+                    raise RuntimeError(str(data["error"]))
+                raise RuntimeError(str(data["error"]))
+            return list((data.get("query",{}).get("pages",{}) or {}).values())
+        except Exception as e:
+            last=e
+            if attempt<4:
+                wait=2**(attempt+1)
+                print(f"Wikimedia indisponível; nova tentativa em {wait}s ({attempt+1}/5): {e}")
+                import time
+                time.sleep(wait)
+    raise RuntimeError(f"Wikimedia falhou após 5 tentativas: {last}")
 
 def credit(page,info):
     ex=info.get("extmetadata",{}) or {}
