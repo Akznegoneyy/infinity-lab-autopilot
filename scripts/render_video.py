@@ -7,7 +7,7 @@ import requests
 OUT=Path("output"); AS=OUT/"assets"
 OUT.mkdir(exist_ok=True); AS.mkdir(exist_ok=True)
 S=requests.Session(); S.headers.update({"User-Agent":"InfinityLabAutopilot/2.0 (video workflow)"})
-W,H,FPS=1080,1920,30  # vídeo vertical, 30 segundos
+W,H,FPS=1080,1920,30\nDURATION=20  # vídeo vertical de até 20 segundos
 
 def terms(text):
     # Normaliza termos para comparar consultas e metadados de mídia.
@@ -54,8 +54,8 @@ def duration(p):
 def content():
     d=json.loads(Path("content.json").read_text(encoding="utf-8"))
     narration=re.sub(r"\s+"," ",str(d.get("narration","")).strip())
-    if not 65<=len(narration.split())<=95 or not 6<=len(d.get("scenes",[]))<=9:
-        raise ValueError("Roteiro precisa ter 65–95 palavras e entre 6 e 9 cenas relevantes.")
+    if not 38<=len(narration.split())<=48 or not 6<=len(d.get("scenes",[]))<=9:
+        raise ValueError("Roteiro precisa ter 38–48 palavras e entre 6 e 9 cenas relevantes.")
     narration = narration.rstrip(" .!?") + ". Essa foi mais uma descoberta do INFINITY LAB IA. Até a próxima."
     return {"title":str(d.get("title","INFINITY LAB"))[:80],"narration":narration,"scenes":d["scenes"]}
 
@@ -171,16 +171,16 @@ def voice(text):
     return p
 
 def music():
-    sr=44100; t=np.arange(sr*30,dtype=np.float32)/sr; y=np.zeros_like(t)
+    sr=44100; t=np.arange(sr*DURATION,dtype=np.float32)/sr; y=np.zeros_like(t)
     chords=[(110,164.81,220),(98,146.83,196),(130.81,196,261.63),(87.31,130.81,174.61)]
     for k,ch in enumerate(chords):
-        m=(t>=k*7.5)&(t<(k+1)*7.5); x=t[m]-k*7.5
-        env=np.minimum(1,x/.8)*np.minimum(1,(7.5-x)/1.0)
+        m=(t>=k*5.0)&(t<(k+1)*7.5); x=t[m]-k*5.0
+        env=np.minimum(1,x/.8)*np.minimum(1,(5.0-x)/1.0)
         for j,f in enumerate(ch): y[m]+=.018/(j+1)*(np.sin(2*np.pi*f*x)+.2*np.sin(4*np.pi*f*x))*env
     # Pulso de aventura crescente, notas brilhantes e impactos suaves nas viradas.
     for b in np.arange(0,30,.5):
         p=int(b*sr); n=min(int(.22*sr),len(t)-p); x=np.arange(n)/sr
-        strength=.65+.35*(b/30)
+        strength=.65+.35*(b/DURATION)
         y[p:p+n]+=.050*strength*np.sin(2*np.pi*(55 if b%1==0 else 105)*x)*np.exp(-x*19)
     for b in np.arange(.25,30,.5):
         p=int(b*sr); n=min(int(.12*sr),len(t)-p); x=np.arange(n)/sr
@@ -189,7 +189,7 @@ def music():
     y*=np.linspace(.72,1.18,len(y),dtype=np.float32)
     rng=np.random.default_rng(7); noise=rng.normal(0,1,len(t)).astype(np.float32)
     y+=np.convolve(noise,np.ones(180,dtype=np.float32)/180,mode="same")*.006
-    y*=np.minimum(1,t/1.0)*np.minimum(1,(30-t)/1.2)
+    y*=np.minimum(1,t/1.0)*np.minimum(1,(DURATION-t)/1.0)
     y=y/max(.001,float(np.max(np.abs(y))))*.20
     stereo=np.stack([y,np.roll(y,130)],axis=1); path=AS/"music.wav"
     with wave.open(str(path),"wb") as w:
@@ -213,7 +213,7 @@ def subtitles(title,text,seconds):
         cs=int(round((v-int(v))*100)); n=int(v)
         if cs>=100: n+=1; cs=0
         return f"0:{n//60:02d}:{n%60:02d}.{cs:02d}"
-    lines=["[Script Info]","ScriptType: v4.00+","PlayResX: 1080","PlayResY: 1920","WrapStyle: 2","ScaledBorderAndShadow: yes","","[V4+ Styles]","Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding","Style: Default,Arial,58,&H00FFFFFF,&H00FFFFFF,&H00101420,&HE6000000,-1,0,0,0,100,100,0,0,1,5,1,2,90,90,255,1","Style: Brand,Arial,32,&H00FFFFFF,&H00FFFFFF,&H00101420,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,8,55,55,90,1","Style: Hook,Arial,66,&H0000E8FF,&H0000E8FF,&H00101420,&HE6000000,-1,0,0,0,100,100,0,0,1,5,2,8,70,70,190,1","","[Events]","Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text","Dialogue: 0,0:00:00.00,0:00:30.00,Brand,,0,0,0,,INFINITY LAB IA",f"Dialogue: 1,0:00:00.00,0:00:02.10,Hook,,0,0,0,,{title}"]
+    lines=["[Script Info]","ScriptType: v4.00+","PlayResX: 1080","PlayResY: 1920","WrapStyle: 2","ScaledBorderAndShadow: yes","","[V4+ Styles]","Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding","Style: Default,Arial,58,&H00FFFFFF,&H00FFFFFF,&H00101420,&HE6000000,-1,0,0,0,100,100,0,0,1,5,1,2,90,90,255,1","Style: Brand,Arial,32,&H00FFFFFF,&H00FFFFFF,&H00101420,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,8,55,55,90,1","Style: Hook,Arial,66,&H0000E8FF,&H0000E8FF,&H00101420,&HE6000000,-1,0,0,0,100,100,0,0,1,5,2,8,70,70,190,1","","[Events]","Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text","Dialogue: 0,0:00:00.00,0:00:20.00,Brand,,0,0,0,,INFINITY LAB IA",f"Dialogue: 1,0:00:00.00,0:00:02.10,Hook,,0,0,0,,{title}"]
     cur=0.0
     for group,weight in zip(chunks,weights):
         dur=seconds*weight/total; end=min(seconds,cur+dur)
@@ -226,7 +226,7 @@ def subtitles(title,text,seconds):
 
 
 def main():
-    d=content(); clips=[]; credits=[]; scene_seconds=30.0/len(d["scenes"])
+    d=content(); clips=[]; credits=[]; scene_seconds=DURATION/len(d["scenes"])
     for i,scene in enumerate(d["scenes"],1):
         src,c=get_media(scene,i,d["title"])
         credits.append(f"{i}. {c['title']} | {c['author']} | {c['license']} | {c['url']}")
@@ -242,15 +242,15 @@ def main():
         run(["ffmpeg","-y","-i",str(v),"-filter:a",f"atempo={tempo:.4f}",str(stretched)])
         stretched.replace(v)
         vd=duration(v)
-    if vd < 26.0:
+    if vd < 17.0:
         raise RuntimeError(f"Narração curta demais após ajuste ({vd:.1f}s); vídeo não será entregue com final vazio.")
-    m=music(); ass=subtitles(d["title"],d["narration"],min(vd,30.0))
-    final=OUT/"infinity-lab-30s.mp4"
-    run(["ffmpeg","-y","-i",str(visual),"-i",str(v),"-i",str(m),"-filter_complex",f"[0:v]subtitles={ass.as_posix()}:fontsdir=/usr/share/fonts/truetype/dejavu[v];[1:a]apad,atrim=0:30,volume=1[voice];[2:a]volume=.18[music];[voice][music]amix=inputs=2:duration=first,loudnorm=I=-16:TP=-1.5:LRA=11[a]","-map","[v]","-map","[a]","-t","30","-r","30","-c:v","libx264","-preset","veryfast","-crf","21","-c:a","aac","-b:a","192k","-movflags","+faststart",str(final)])
-    if abs(duration(final)-30)>.25: raise RuntimeError("Duração final inválida.")
+    m=music(); ass=subtitles(d["title"],d["narration"],min(vd,DURATION))
+    final=OUT/"infinity-lab-20s.mp4"
+    run(["ffmpeg","-y","-i",str(visual),"-i",str(v),"-i",str(m),"-filter_complex",f"[0:v]subtitles={ass.as_posix()}:fontsdir=/usr/share/fonts/truetype/dejavu[v];[1:a]apad,atrim=0:20,volume=1[voice];[2:a]volume=.18[music];[voice][music]amix=inputs=2:duration=first,loudnorm=I=-16:TP=-1.5:LRA=11[a]","-map","[v]","-map","[a]","-t","20","-r","30","-c:v","libx264","-preset","veryfast","-crf","21","-c:a","aac","-b:a","192k","-movflags","+faststart",str(final)])
+    if abs(duration(final)-DURATION)>.25: raise RuntimeError("Duração final inválida.")
     report=d["title"]+"\n\nNARRAÇÃO\n"+d["narration"]+f"\n\nFILMAGENS PIXABAY: {len(clips)}\n\nCRÉDITOS\n"+"\n".join(credits)+"\n\nTrilha original procedural; narração Kokoro-82M, voz masculina pt-BR sintética.\n"
     (OUT/"roteiro-e-creditos.txt").write_text(report,encoding="utf-8")
-    print(f"VALIDADO: 30s, 1080x1920, {len(clips)} cenas com filmagens Pixabay, voz neural pt-BR, legendas dinâmicas.")
+    print(f"VALIDADO: 20s, 1080x1920, {len(clips)} cenas com filmagens Pixabay, voz neural pt-BR, legendas dinâmicas.")
 
 if __name__=="__main__": main()
 
