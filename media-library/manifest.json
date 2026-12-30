@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "purpose": "Biblioteca crescente de fotos e vídeos gratuitos com licença conferida para o INFINITY LAB.",
+  "categories": [
+    "animals",
+    "nature",
+    "science",
+    "space",
+    "ocean",
+    "technology",
+    "human-body",
+    "history-culture",
+    "geography",
+    "food-agriculture",
+    "transport",
+    "general"
+  ],
+  "items": [],
+  "item_schema": {
+    "id": "unique-id",
+    "category": "category-name",
+    "type": "image|video",
+    "path": "media-library/<category>/<images|videos>/<filename>",
+    "title": "Original title",
+    "creator": "Author or institution",
+    "license": "Exact license name and URL",
+    "source_url": "Original file description page",
+    "downloaded_at": "ISO-8601 UTC",
+    "sha256": "SHA-256 checksum"
+  }
+}
