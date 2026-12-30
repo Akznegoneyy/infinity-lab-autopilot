@@ -107,31 +107,27 @@ USED_IDENTIFIERS = set()
 
 def get_media(scene,i,title):
     q = str(scene.get("video_query") or scene.get("visual") or title)
-    # Usa também a descrição visual da cena para não depender de uma única formulação.
-    base_terms = terms(q) | terms(scene.get("visual", ""))
+    # A consulta específica em inglês define os conceitos obrigatórios.
+    # A descrição em português é contexto, não evidência de correspondência.
+    base_terms = terms(q)
     if len(base_terms) < 2:
         raise RuntimeError(f"Cena {i}: consulta visual pouco específica: {q}")
-    # Sinônimos visuais controlados para conceitos que costumam aparecer com nomes
-    # diferentes nos metadados do arquivo (ex.: areia/sílica -> fabricação de vidro).
+    # Sinônimos ampliam a pesquisa, mas não são aceitos como prova temática.
     aliases = {
-        "silica": {"glass", "quartz", "mineral"}, "quartz": {"mineral", "crystal", "geology", "rock", "silica"},
-        "grain": {"grains", "particle", "sediment", "granular"}, "grains": {"grain", "particle", "sediment", "granular", "sand"},
-        "microscopic": {"micro", "microscope", "macro", "closeup", "detail"}, "micro": {"microscopic", "microscope", "macro", "closeup"},
-        "close": {"closeup", "macro", "detail"}, "up": {"closeup", "macro", "detail"},
-        "sand": {"glass", "desert", "dunes", "beach", "sediment", "grain", "grains"},
-        "dune": {"dunes", "desert", "sand", "sahara"}, "dunes": {"dune", "desert", "sand", "sahara"},
-        "beach": {"coast", "shoreline", "seaside", "ocean"}, "desert": {"sahara", "arid", "dunes"},
-        "melting": {"molten", "furnace", "smelting"}, "heat": {"furnace", "fire"},
-        "volcano": {"lava", "eruption"}, "volcanic": {"lava", "eruption"},
-        "crystal": {"mineral", "quartz"}, "ice": {"frozen", "glacier"},
-        "robot": {"robotics", "industrial"}, "solar": {"sunlight", "photovoltaic"},
-        "ocean": {"sea", "underwater"}, "whale": {"cetacean", "marine"},
-        "octopus": {"cephalopod", "underwater"}, "microscope": {"micro", "laboratory"},
-        "glassblowing": {"glassblower", "blown", "molten", "furnace", "artisan"},
-        "glassblower": {"glassblowing", "blown", "molten", "furnace"},
-        "workshop": {"studio", "factory", "artisan"}, "crafting": {"craft", "handmade", "artisan"},
-        "molten": {"melted", "furnace", "glassblowing"}, "furnace": {"kiln", "molten", "glass"},
-        "blowing": {"blown", "glassblowing", "glassblower"}, "artisan": {"craft", "handmade", "workshop"}
+        "silica": {"quartz", "mineral"}, "quartz": {"mineral", "crystal", "geology"},
+        "grain": {"grains", "particle", "sediment"}, "grains": {"grain", "particle", "sediment"},
+        "sand": {"sediment", "grain", "grains"}, "dune": {"dunes", "desert"},
+        "dunes": {"dune", "desert"}, "beach": {"coast", "shoreline", "seaside"},
+        "desert": {"sahara", "arid"}, "melting": {"molten", "smelting"},
+        "heat": {"furnace", "fire"}, "volcano": {"lava", "eruption"},
+        "volcanic": {"lava", "eruption"}, "crystal": {"mineral", "quartz"},
+        "ice": {"frozen", "glacier"}, "robot": {"robotics"},
+        "solar": {"sunlight", "photovoltaic"}, "ocean": {"sea", "underwater"},
+        "whale": {"cetacean", "marine"}, "octopus": {"cephalopod"},
+        "glassblowing": {"glassblower", "blown"}, "glassblower": {"glassblowing", "blown"},
+        "workshop": {"studio"}, "crafting": {"craft", "handmade"},
+        "molten": {"melted"}, "furnace": {"kiln"}, "blowing": {"blown"},
+        "artisan": {"craft", "handmade"}
     }
     expanded_terms = set(base_terms)
     for word in list(base_terms):
@@ -140,7 +136,7 @@ def get_media(scene,i,title):
     safe = [re.sub(r"[^a-z0-9_-]", "", w) for w in words]
     safe = [w for w in safe if w]
     if len(safe) < 2: raise RuntimeError(f"Cena {i}: consulta de pesquisa inválida.")
-    query_terms = set(safe)
+    query_terms = set(base_terms)
     # Busca em camadas: consulta original, combinação temática e sinônimos controlados.
     any_terms = " OR ".join(safe)
     fields = f"(title:({any_terms}) OR description:({any_terms}) OR subject:({any_terms}))"
@@ -186,14 +182,10 @@ def get_media(scene,i,title):
             core_terms = base_terms - generic_visual
             if len(core_terms) < 2:
                 core_terms = base_terms
-            title_subject = title_terms | subject_terms
-            primary_hits = title_subject & core_terms
-            description_hits = desc_terms & core_terms
-            # Exige dois conceitos centrais no título/assunto, ou um no título/assunto
-            # acompanhado por pelo menos dois conceitos centrais na descrição.
-            if len(primary_hits) < 2 and not (len(primary_hits) >= 1 and len(description_hits) >= 2):
-                continue
-            if not primary_hits:
+            # Só o título pode confirmar a identidade principal do vídeo.
+            # Assuntos e descrições do acervo frequentemente contêm palavras genéricas.
+            primary_hits = title_terms & core_terms
+            if len(primary_hits) < 2:
                 continue
             # Exclui gravações de tela, jogos, trailers e créditos.
             bad = terms(title_text)
@@ -203,7 +195,7 @@ def get_media(scene,i,title):
                 {"gameplay"}.issubset(bad) or
                 {"trailer"}.issubset(bad)):
                 continue
-            score = 6 * len(title_terms & core_terms) + 4 * len(subject_terms & core_terms) + len(desc_terms & core_terms)
+            score = 8 * len(title_terms & core_terms) + len(subject_terms & core_terms)
             previous = candidates.get(ident)
             if previous is None or score > previous[0]:
                 candidates[ident] = (score, item)
@@ -226,9 +218,11 @@ def get_media(scene,i,title):
 
 def search_commons_image(query, visual, i):
     """Busca imagens CC/PD no Commons usando título e metadados descritivos."""
-    qterms = terms(query) | terms(visual)
+    # A busca pode usar descrições adicionais, mas a aprovação exige termos
+    # explícitos da consulta em inglês; texto genérico da descrição não basta.
+    qterms = terms(query)
     if len(qterms) < 2: return None
-    generic = {"blowing","wind","close","up","macro","beautiful","cinematic","view"}
+    generic = {"blowing","wind","close","up","macro","beautiful","cinematic","view","hitting"}
     core = [w for w in sorted(qterms, key=lambda x:(len(x)<4,x), reverse=True) if w not in generic]
     if not core: core = sorted(qterms)
     queries = []
@@ -259,9 +253,10 @@ def search_commons_image(query, visual, i):
         plain_desc = re.sub(r"<[^>]+>", " ", desc)
         title_terms, desc_terms = terms(title), terms(plain_desc)
         matched_title, matched_desc = title_terms & set(core), desc_terms & set(core)
-        score = 5*len(matched_title) + 2*len(matched_desc)
-        if not matched_title and not matched_desc: continue
-        if len(core) > 1 and not matched_title and len(matched_desc) < 2: continue
+        score = 7*len(matched_title) + len(matched_desc)
+        # Imagens só entram quando o próprio título confirma pelo menos dois
+        # conceitos da consulta. Descrições extensas não podem aprovar sozinhas.
+        if len(matched_title) < 2: continue
         url = info.get("thumburl") or info.get("url")
         if url: ranked.append((score,title,info,lname,lurl,url,meta))
     ranked.sort(key=lambda x:x[0], reverse=True)
