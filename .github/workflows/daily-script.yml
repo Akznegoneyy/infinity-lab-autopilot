@@ -113,6 +113,14 @@ jobs:
           print(f"ROTEIRO VALIDADO: {len(words)} palavras, {len(scenes)} cenas, consultas distintas.")
           PY
 
+      - name: Restaurar cache de buscas Pixabay (24 horas)
+        uses: actions/cache@v4
+        with:
+          path: .pixabay_cache.json
+          key: pixabay-api-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            pixabay-api-${{ runner.os }}-
+
       - name: Renderizar vídeo vertical com narração
         env:
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
