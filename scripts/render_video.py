@@ -1,4 +1,4 @@
-import json, os, re, subprocess, wave, unicodedata
+import json, os, re, subprocess, time, wave, unicodedata
 from pathlib import Path
 from urllib.parse import urlparse
 import numpy as np
@@ -61,7 +61,16 @@ def content():
 
 PIXABAY_API_URL = "https://pixabay.com/api/videos/"
 USED_PIXABAY_IDS = set()
-PIXABAY_CACHE = {}
+PIXABAY_CACHE_FILE = Path(".pixabay_cache.json")
+try:
+    _cache_data = json.loads(PIXABAY_CACHE_FILE.read_text(encoding="utf-8"))
+except (OSError, ValueError):
+    _cache_data = {}
+PIXABAY_CACHE = {
+    key: value.get("hits", [])
+    for key, value in _cache_data.items()
+    if isinstance(value, dict) and time.time() - float(value.get("saved_at", 0)) < 86400
+}
 
 def search_pixabay_videos(query):
     api_key = os.environ.get("PIXABAY_API_KEY", "").strip()
@@ -85,6 +94,8 @@ def search_pixabay_videos(query):
     except requests.RequestException:
         raise RuntimeError("Não foi possível conectar à API Pixabay.") from None
     PIXABAY_CACHE[query] = data["hits"]
+    _cache_data[query] = {"saved_at": time.time(), "hits": data["hits"]}
+    PIXABAY_CACHE_FILE.write_text(json.dumps(_cache_data, ensure_ascii=False), encoding="utf-8")
     return data["hits"]
 
 def get_media(scene, i, title):
