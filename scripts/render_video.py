@@ -126,7 +126,12 @@ def get_media(scene,i,title):
         "crystal": {"mineral", "quartz"}, "ice": {"frozen", "glacier"},
         "robot": {"robotics", "industrial"}, "solar": {"sunlight", "photovoltaic"},
         "ocean": {"sea", "underwater"}, "whale": {"cetacean", "marine"},
-        "octopus": {"cephalopod", "underwater"}, "microscope": {"micro", "laboratory"}
+        "octopus": {"cephalopod", "underwater"}, "microscope": {"micro", "laboratory"},
+        "glassblowing": {"glassblower", "blown", "molten", "furnace", "artisan"},
+        "glassblower": {"glassblowing", "blown", "molten", "furnace"},
+        "workshop": {"studio", "factory", "artisan"}, "crafting": {"craft", "handmade", "artisan"},
+        "molten": {"melted", "furnace", "glassblowing"}, "furnace": {"kiln", "molten", "glass"},
+        "blowing": {"blown", "glassblowing", "glassblower"}, "artisan": {"craft", "handmade", "workshop"}
     }
     expanded_terms = set(base_terms)
     for word in list(base_terms):
