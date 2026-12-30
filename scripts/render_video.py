@@ -222,6 +222,7 @@ def search_commons_image(query, visual, i):
     # explícitos da consulta em inglês; texto genérico da descrição não basta.
     qterms = terms(query)
     if len(qterms) < 2: return None
+    distinctive_animals = {"crow","raven","octopus","elephant","dolphin","whale","penguin","hummingbird","flamingo","giraffe","zebra","kangaroo","koala","panda","tiger","lion","wolf","fox","eagle","owl","parrot","turtle","shark","crocodile","frog","butterfly","bee","bat","sloth"}
     generic = {"blowing","wind","close","up","macro","beautiful","cinematic","view","hitting"}
     core = [w for w in sorted(qterms, key=lambda x:(len(x)<4,x), reverse=True) if w not in generic]
     if not core: core = sorted(qterms)
@@ -254,9 +255,10 @@ def search_commons_image(query, visual, i):
         title_terms, desc_terms = terms(title), terms(plain_desc)
         matched_title, matched_desc = title_terms & set(core), desc_terms & set(core)
         score = 7*len(matched_title) + len(matched_desc)
-        # Imagens só entram quando o próprio título confirma pelo menos dois
-        # conceitos da consulta. Descrições extensas não podem aprovar sozinhas.
-        if len(matched_title) < 2: continue
+        # Para espécies inequívocas, o nome do animal no título confirma o assunto.
+        # Nos demais casos, exigir dois conceitos para reduzir falsos positivos.
+        required_hits = 1 if (set(core) & distinctive_animals) else 2
+        if len(matched_title) < required_hits: continue
         url = info.get("thumburl") or info.get("url")
         if url: ranked.append((score,title,info,lname,lurl,url,meta))
     ranked.sort(key=lambda x:x[0], reverse=True)
