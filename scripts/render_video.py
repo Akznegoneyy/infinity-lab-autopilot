@@ -1,4 +1,4 @@
-import asyncio, json, re, subprocess, wave
+import asyncio, json, re, subprocess, wave, unicodedata
 from pathlib import Path
 from urllib.parse import quote, urlparse
 import numpy as np
@@ -80,49 +80,43 @@ def download(url,path,limit=90_000_000):
     if Path(path).stat().st_size<20000: raise ValueError("Arquivo incompleto")
     return Path(path)
 
+def terms(value):
+    value=unicodedata.normalize("NFKD",str(value).lower())
+    value="".join(ch for ch in value if not unicodedata.combining(ch))
+    return {x for x in re.findall(r"[a-z]{4,}",value) if x not in {"with","from","this","that","real","video","footage","close","shot","view","scene"}}
+
 def get_media(scene,i,title):
-    q=str(scene.get("video_query") or scene.get("image_query") or scene.get("visual") or title)
-    queries=[q," ".join(q.split()[:4]),title]
-    for term in queries:
-        try: pages=search_commons(term,"video")
-        except Exception as e:
-            print("Busca de vídeo:",e); continue
-        for page in pages:
-            info=(page.get("imageinfo") or [{}])[0]; url=info.get("url","")
-            ext=Path(urlparse(url).path).suffix.lower()
-            if ext not in {".webm",".ogv",".mp4",".mov"} or int(info.get("size",0) or 0)>90_000_000: continue
-            try:
-                path=download(url,AS/f"source_{i}{ext}")
-                c=credit(page,info); c["type"]="video"
-                print(f"Cena {i}: filmagem real {c['title']}")
-                return path,c
-            except Exception as e: print("Vídeo ignorado:",e)
-    for term in queries:
-        try: pages=search_commons(term,"bitmap")
-        except Exception as e:
-            print("Busca de imagem:",e); continue
-        for page in pages:
-            info=(page.get("imageinfo") or [{}])[0]; url=info.get("thumburl") or info.get("url","")
-            if Path(urlparse(url).path).suffix.lower() not in {".jpg",".jpeg",".png",".webp"}: continue
-            try:
-                path=download(url,AS/f"source_{i}.jpg",25000000)
-                c=credit(page,info); c["type"]="image"
-                print(f"Cena {i}: imagem licenciada {c['title']}")
-                return path,c
-            except Exception as e: print("Imagem ignorada:",e)
-    # Último recurso: miniatura de artigo da Wikipédia via API REST, sem depender do Commons Search.
+    q=str(scene.get("video_query") or scene.get("visual") or title)
+    query_terms=terms(q)
+    if not query_terms:
+        raise RuntimeError(f"Cena {i}: consulta visual vazia.")
+    queries=[q, " ".join(sorted(query_terms)[:5]), q+" "+title]
+    seen=set()
     for term in queries:
         try:
-            found=search_wikipedia_image(term)
-            if found:
-                url,meta=found
-                path=download(url,AS/f"source_{i}.jpg",25000000)
-                c={"title":meta["title"],"author":meta["author"],"license":meta["license"],"url":meta["url"],"type":"image"}
-                print(f"Cena {i}: imagem de artigo Wikipedia {c['title']}")
-                return path,c
+            pages=search_commons(term,"video")
         except Exception as e:
-            print("Fallback Wikipedia ignorado:",e)
-    raise RuntimeError(f"Cena {i}: nenhuma mídia visual encontrada nas fontes gratuitas. Exportação cancelada.")
+            print("Busca de filmagem:",e)
+            continue
+        for page in pages:
+            name=str(page.get("title",""))
+            if not (terms(name) & query_terms):
+                continue
+            info=(page.get("imageinfo") or [{}])[0]
+            url=info.get("url","")
+            ext=Path(urlparse(url).path).suffix.lower()
+            if ext not in {".webm",".ogv",".mp4",".mov"} or int(info.get("size",0) or 0)>90000000:
+                continue
+            if url in seen: continue
+            seen.add(url)
+            try:
+                path=download(url,AS/f"source_{i}{ext}")
+                credit_data=credit(page,info); credit_data["type"]="video"
+                print(f"Cena {i}: filmagem real relacionada — {credit_data['title']}")
+                return path,credit_data
+            except Exception as e:
+                print("Filmagem ignorada:",e)
+    raise RuntimeError(f"Cena {i}: nenhuma filmagem gratuita claramente relacionada ao tema. Exportação cancelada para evitar cenas aleatórias ou imagens estáticas.")
 
 def video_clip(src,i):
     out=AS/f"clip_{i}.mp4"; dur=duration(src); start=max(0,min(dur-6,dur*.15))
@@ -176,9 +170,9 @@ def main():
     d=content(); clips=[]; credits=[]; nvideo=0
     for i,scene in enumerate(d["scenes"],1):
         src,c=get_media(scene,i,d["title"]); credits.append(f"{i}. {c['title']} | {c['author']} | {c['license']} | {c['url']}")
-        if c["type"]=="video": nvideo+=1; clips.append(video_clip(src,i))
-        else: clips.append(image_clip(src,i))
-    print(f"Fontes visuais obtidas: {nvideo}/5 filmagens reais; demais cenas usam imagens licenciadas com movimento cinematográfico.")
+        nvideo+=1; clips.append(video_clip(src,i))
+    if nvideo != 5: raise RuntimeError("Todas as cinco cenas precisam ser filmagens reais.")
+    print("Fontes visuais obtidas: 5/5 filmagens reais relacionadas ao roteiro.")
     lst=AS/"concat.txt"; lst.write_text("".join(f"file '{p.resolve()}'\n" for p in clips),encoding="utf-8")
     visual=AS/"visual.mp4"; run(["ffmpeg","-y","-f","concat","-safe","0","-i",str(lst),"-c:v","libx264","-preset","veryfast","-crf","21","-pix_fmt","yuv420p",str(visual)])
     v=asyncio.run(voice(d["narration"])); vd=duration(v); m=music(); ass=subtitles(d["title"],d["narration"],vd)
