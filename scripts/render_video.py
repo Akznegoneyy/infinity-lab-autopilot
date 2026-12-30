@@ -216,35 +216,56 @@ def get_media(scene,i,title):
     raise RuntimeError(f"Cena {i}: nenhuma mídia licenciada com correspondência temática suficiente. Consulta: {q}. Exportação cancelada para impedir cenas aleatórias ou repetidas.")
 
 def search_commons_image(query, visual, i):
-    """Imagem Commons CC/PD com correspondência mínima de dois termos."""
-    qterms=terms(query)|terms(visual)
-    if len(qterms)<2:return None
-    words=sorted(qterms,key=lambda x:(len(x)<4,x),reverse=True)[:6]
-    params={"action":"query","format":"json","generator":"search","gsrsearch":"filetype:bitmap "+" ".join(words[:4]),"gsrnamespace":6,"gsrlimit":30,"prop":"imageinfo","iiprop":"url|extmetadata","iiurlwidth":1800}
-    try:
-        response=S.get("https://commons.wikimedia.org/w/api.php",params=params,timeout=45);response.raise_for_status()
-        pages=response.json().get("query",{}).get("pages",{})
-    except Exception as exc:
-        print(f"Busca Wikimedia Commons falhou: {exc}");return None
-    ranked=[]
-    for page in pages.values():
-        title=str(page.get("title",""));info=(page.get("imageinfo") or [{}])[0];meta=info.get("extmetadata",{})
-        lname=str(meta.get("LicenseShortName",{}).get("value",""));lurl=str(meta.get("LicenseUrl",{}).get("value",""))
-        if not ("CC" in lname.upper() or "PUBLIC DOMAIN" in lname.upper() or "CC0" in lname.upper()):continue
-        matched=terms(title)&qterms
-        if len(matched)<2:continue
-        url=info.get("thumburl") or info.get("url")
-        if url:ranked.append((len(matched),title,info,lname,lurl,url,meta))
-    ranked.sort(key=lambda x:x[0],reverse=True)
-    for _,title,info,lname,lurl,url,meta in ranked[:8]:
+    """Busca imagens CC/PD no Commons com consultas alternativas e validação semântica."""
+    qterms = terms(query) | terms(visual)
+    if len(qterms) < 2: return None
+    # Remova palavras genéricas de movimento/estética; preserve o assunto concreto.
+    generic = {"blowing","wind","close","up","macro","beautiful","cinematic","view"}
+    core = [w for w in sorted(qterms, key=lambda x:(len(x)<4,x), reverse=True) if w not in generic]
+    if not core: core = sorted(qterms)
+    queries = []
+    for count in (4, 2, 1):
+        phrase = " ".join(core[:count])
+        if phrase and phrase not in queries: queries.append(phrase)
+    pages_by_title = {}
+    for phrase in queries:
+        params = {"action":"query","format":"json","generator":"search",
+            "gsrsearch":"filetype:bitmap " + phrase,"gsrnamespace":6,"gsrlimit":50,
+            "prop":"imageinfo","iiprop":"url|extmetadata","iiurlwidth":1800}
         try:
-            suffix=Path(urlparse(url).path).suffix.lower()
-            if suffix not in {".jpg",".jpeg",".png",".webp"}:suffix=".jpg"
-            path=download(url,AS/f"source_{i}{suffix}",max_bytes=25000000)
-            author=str(meta.get("Artist",{}).get("value","Autor Wikimedia Commons"))
-            page_url=str(info.get("descriptionurl","https://commons.wikimedia.org/wiki/"+quote(title.replace(" ","_"))))
-            return path,{"title":title,"author":author,"license":lname+" "+lurl,"url":page_url,"type":"image"},"image"
-        except Exception as exc:print(f"Imagem Commons ignorada: {exc}")
+            response = S.get("https://commons.wikimedia.org/w/api.php",params=params,timeout=45)
+            response.raise_for_status()
+            pages = response.json().get("query",{}).get("pages",{})
+            pages_by_title.update(pages)
+        except Exception as exc:
+            print(f"Busca Wikimedia Commons ({phrase}) falhou: {exc}")
+    ranked = []
+    for page in pages_by_title.values():
+        title = str(page.get("title",""))
+        info = (page.get("imageinfo") or [{}])[0]
+        meta = info.get("extmetadata",{})
+        lname = str(meta.get("LicenseShortName",{}).get("value",""))
+        lurl = str(meta.get("LicenseUrl",{}).get("value",""))
+        if not ("CC" in lname.upper() or "PUBLIC DOMAIN" in lname.upper() or "CC0" in lname.upper()):
+            continue
+        matched = terms(title) & set(core)
+        # Um termo distintivo no título já pode ser suficiente após busca específica;
+        # a pontuação prioriza imagens que correspondem a mais de um conceito.
+        if not matched: continue
+        url = info.get("thumburl") or info.get("url")
+        if url:
+            ranked.append((len(matched), title, info, lname, lurl, url, meta))
+    ranked.sort(key=lambda x:x[0], reverse=True)
+    for _, title, info, lname, lurl, url, meta in ranked[:12]:
+        try:
+            suffix = Path(urlparse(url).path).suffix.lower()
+            if suffix not in {".jpg",".jpeg",".png",".webp"}: suffix = ".jpg"
+            path = download(url, AS/f"source_{i}{suffix}", max_bytes=25000000)
+            author = str(meta.get("Artist",{}).get("value","Autor Wikimedia Commons"))
+            page_url = str(info.get("descriptionurl","https://commons.wikimedia.org/wiki/"+quote(title.replace(" ","_"))))
+            return path, {"title":title,"author":author,"license":lname+" "+lurl,"url":page_url,"type":"image"}, "image"
+        except Exception as exc:
+            print(f"Imagem Commons ignorada: {exc}")
     return None
 
 def video_clip(src,i,seconds):
