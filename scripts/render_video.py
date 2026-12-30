@@ -9,6 +9,14 @@ OUT.mkdir(exist_ok=True); AS.mkdir(exist_ok=True)
 S=requests.Session(); S.headers.update({"User-Agent":"InfinityLabAutopilot/2.0 (video workflow)"})
 W,H,FPS,SCENE=1080,1920,30,6  # 30 segundos, 5 cenas verticais, mídia verificada
 
+def terms(text):
+    # Normaliza termos para comparar consultas e metadados do Internet Archive.
+    text = unicodedata.normalize("NFKD", str(text).lower())
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    tokens = re.findall(r"[a-z0-9]{3,}", text)
+    stop = {"the","and","for","with","from","into","over","under","real","video","footage","film","scene"}
+    return {token for token in tokens if token not in stop}
+
 def run(cmd): subprocess.run(cmd,check=True)
 def duration(p):
     return float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","default=nw=1:nk=1",str(p)],text=True).strip())
