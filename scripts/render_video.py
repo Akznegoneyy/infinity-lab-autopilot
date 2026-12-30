@@ -53,9 +53,9 @@ def duration(p):
 
 def content():
     d=json.loads(Path("content.json").read_text(encoding="utf-8"))
-    narration=re.sub(r"\\s+"," ",str(d.get("narration","")).strip())
-    if not 48<=len(narration.split())<=76 or not 3<=len(d.get("scenes",[]))<=8:
-        raise ValueError("Roteiro precisa ter 48–76 palavras e entre 3 e 8 cenas relevantes.")
+    narration=re.sub(r"\s+"," ",str(d.get("narration","")).strip())
+    if not 48<=len(narration.split())<=82 or not 3<=len(d.get("scenes",[]))<=8:
+        raise ValueError("Roteiro precisa ter 48–82 palavras e entre 3 e 8 cenas relevantes.")
     return {"title":str(d.get("title","INFINITY LAB"))[:80],"narration":narration,"scenes":d["scenes"]}
 
 def search_archive_video(query):
